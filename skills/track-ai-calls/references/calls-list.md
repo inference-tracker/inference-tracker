@@ -58,7 +58,9 @@ Exactly this shape; a field that doesn't apply is `null`:
 - `line` and `code`: the line number and that line's text, copied from the file as you write the row (a
   call over several lines: the line it starts on).
 - `provider`: the name the providers list gives, else the provider's own name, lowercase.
-- `models`: every model this line can send to, as the code names them.
+- `models`: every model this line can send to, by the name the provider gets (`gpt-5-mini`, `fal-ai/flux/dev`).
+  When the model is read from config or a database at runtime, list the ones it can be, if the repo shows
+  them; else one entry saying where it's read (`from AgentConfig`). Never a description of the code.
 - `kind`: `text`, `image`, `video`, `audio`, `embedding`, `moderation` or `machine` (hosted GPU time).
 - `language`: the language of the file. `package`: the package that sends the request (`httpx` for raw HTTP).
 - `starts_by`: what starts it: `request`, `job`, `webhook`, `schedule`, `script` or `another_call`.
