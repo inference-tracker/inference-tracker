@@ -178,8 +178,6 @@ your agent can read and edit it without asking for each file; `.inference-tracke
 git worktree add .inference-tracker/worktree -b inference-tracker/track origin/<merge branch>
 ```
 
-Commit with the author email this repo's history uses for the person (`git log --format=%ae`), passed for
-these commits only (`git -c user.email=...`): GitHub refuses a push of commits that show a private email.
 
 Then follow [references/adding-tracking.md](references/adding-tracking.md). The change is small:
 
@@ -205,7 +203,10 @@ needs it, and don't repeat it in messages.
 - Import each changed module, and start each changed process locally if the repo says how, with no key:
   the library must stay silent and the app run as before.
 - For each kind of call you touched, run it once against the real SDK with a fake network if you can,
-  and look at the record: provider, model, usage, the user or parent, the repo.
+  and look at the record: provider, model, usage, the user or parent, the repo. Fake both ends: the
+  provider, and where records go. Set `INFERENCE_TRACKER_DSN` to a server of your own on 127.0.0.1 that
+  only catches what it's sent (it wins over the string in the code), so no test record ever reaches the
+  product.
 
 Only go on when these pass, or when you can say exactly why one can't run.
 
@@ -213,7 +214,8 @@ Only go on when these pass, or when you can say exactly why one can't run.
 
 Commit in small steps with plain messages. Then ask: "Open a pull request into `<merge branch>`?" with
 "Open it (recommended)", "Leave the branch, I'll look first". On yes, push the branch and open it with
-`gh pr create`, ready for review, not a draft.
+`gh pr create`, ready for review, not a draft. If the push is refused, read why, fix it the way that changes least
+(and say what you changed), or ask.
 
 Write it like a teammate would: short sentences, plain words, no jargon, nothing about how the library
 works inside, no long file lists. Someone who has never heard of inference-tracker should get it in a
