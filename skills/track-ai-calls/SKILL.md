@@ -104,6 +104,9 @@ Copy this list and tick it as you go:
 - The branch the team merges into: usually the default branch (`git symbolic-ref
   refs/remotes/origin/HEAD`), but check recent merged pull requests (`gh pr list --state merged`) and
   the CI and deploy files. Work from the remote's copy (`git fetch`), not the local checkout.
+- Say it in one line before going on: "Working from `development` (where your pull requests merge), not
+  your current branch." When the signals disagree (the default branch says one thing, merged pull requests
+  another), ask.
 - No remote, or no access to it: work on the local default branch and say so at the end.
 
 ### 2. Read where tracking stands
@@ -133,9 +136,14 @@ And separately: **a pull request is open** that adds or changes tracking (yes, w
 
 ### 3. Decide what's missing
 
-First, an open pull request: read it. If it already does everything this skill would, say so and stop:
-it only needs merging. If something is missing, say what, and offer to add it to that pull request's
-branch (recommended) or leave it. Never open a second one.
+First, an open pull request: read it.
+- It already does everything this skill would: say so and stop. It only needs merging.
+- Something is missing: say what, and offer to add it to that pull request's branch (recommended) or leave
+  it. Never open a second one alongside it.
+- It's out of date (its work already reached the merge branch another way, or it conflicts with it, or it
+  sets an older library): ask, with "a new pull request, and close the old one (recommended)", "update the
+  old one's branch", "a new one, and leave the old one open". Closing it is asked again at the end, with a
+  one-line comment that names the new one.
 
 Otherwise, by where the repo stands:
 
@@ -162,11 +170,16 @@ result comes back, who it's for, whether it's live, and whether it's tracked. It
 ### 5. Make the change in a worktree
 
 A worktree is a second folder with this repo's branch checked out, sharing the same git history: the
-person's own folder stays exactly as it was. Create one on a new branch from the merge branch:
+person's own folder stays exactly as it was. Create it inside the repo, in this skill's ignored folder (so
+your agent can read and edit it without asking for each file; `.inference-tracker/` is already in
+`.git/info/exclude`), on a new branch from the merge branch:
 
 ```bash
-git worktree add ../<repo>-tracking -b inference-tracker/track origin/<merge branch>
+git worktree add .inference-tracker/worktree -b inference-tracker/track origin/<merge branch>
 ```
+
+Commit with the author email this repo's history uses for the person (`git log --format=%ae`), passed for
+these commits only (`git -c user.email=...`): GitHub refuses a push of commits that show a private email.
 
 Then follow [references/adding-tracking.md](references/adding-tracking.md). The change is small:
 
@@ -237,7 +250,8 @@ Leave out an empty section, except "Not tracked", which says "nothing" when noth
   step 5, if you used one). It checks `state.json` against its shape and sends it to the product. If it says
   the file doesn't fit, fix the file and run it again. If it can't run or sign in, say so; the file stays for
   next time.
-- Remove the worktree (`git worktree remove`); the branch stays.
+- Remove the worktree (`git worktree remove .inference-tracker/worktree`, then `git worktree prune`); the
+  branch stays.
 - End with a short message in the same plain style as the pull request: where the repo stood, where it
   stands now, the pull request's link, and what a person still has to do, in order. For example:
 
