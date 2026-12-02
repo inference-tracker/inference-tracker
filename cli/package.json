@@ -1,6 +1,6 @@
 {
   "name": "inference-tracker",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Set up AI-call tracking in your repos with your own coding agent",
   "type": "module",
   "bin": { "inference-tracker": "bin/inference-tracker.mjs" },

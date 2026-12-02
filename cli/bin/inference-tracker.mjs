@@ -86,10 +86,27 @@ async function login({ quiet = false } = {}) {
     // The browser may ask more than once (a retry, a reload): the answer stays the same for a few seconds
     // after the code arrives, then the server closes.
     let got = null;
-    const page = (ok) =>
-      `<!doctype html><meta charset="utf-8"><title>${PKG.name}</title><body style="font:16px system-ui;display:grid;place-items:center;height:90vh;color:#222">` +
-      (ok ? "Signed in. You can close this tab and go back to the terminal." : "Sign-in didn't finish. Go back to the terminal.") +
-      "</body>";
+    const page = (ok) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${ok ? "Signed in" : "Sign-in didn't finish"} · ${PKG.name}</title>
+<style>
+:root{--bg:#f8f7f4;--card:#fff;--ink:#1b1a18;--muted:#6e6a63;--line:#e7e4de;--ok:#1f8f5a;--no:#b4432f}
+@media (prefers-color-scheme:dark){:root{--bg:#121513;--card:#191d1b;--ink:#e4e9e6;--muted:#98a29c;--line:#2a302d;--ok:#4cc58a;--no:#e2735f}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Inter,ui-sans-serif,-apple-system,"Segoe UI",system-ui,sans-serif;display:grid;place-items:center;padding:24px;-webkit-font-smoothing:antialiased}
+.card{width:100%;max-width:400px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:36px 32px 28px;text-align:center;box-shadow:0 1px 2px rgba(20,18,14,.04),0 12px 32px -12px rgba(20,18,14,.12);animation:in .35s ease-out both}
+.badge{width:44px;height:44px;border-radius:50%;margin:0 auto 18px;display:grid;place-items:center;background:color-mix(in srgb,var(--s) 12%,transparent);color:var(--s)}
+h1{font-size:22px;line-height:1.2;font-weight:600;letter-spacing:-.02em;margin:0 0 6px}
+p{margin:0;color:var(--muted);text-wrap:balance}
+.foot{margin-top:28px;padding-top:16px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink)}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+@media (prefers-reduced-motion:reduce){.card{animation:none}}
+</style>
+<div class="card" style="--s:var(${ok ? "--ok" : "--no"})">
+<div class="badge"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ok ? '<path d="M5 12.5l4.5 4.5L19 7.5"/>' : '<path d="M7 7l10 10M17 7L7 17"/>'}</svg></div>
+<h1>${ok ? "Signed in" : "Sign-in didn't finish"}</h1>
+<p>${ok ? "You can close this tab and go back to the terminal." : "Go back to the terminal and run the command again."}</p>
+<div class="foot"><svg width="18" height="18" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 59A20 20 0 0 1 52 59Z" fill="currentColor"/><path d="M8.93 23.5A26 26 0 0 0 55.07 23.5Z" fill="currentColor" transform="rotate(-13 32 37.5)"/></svg>${PKG.name}</div>
+</div></html>`;
     const server = createServer((req, res) => {
       const u = new URL(req.url, "http://127.0.0.1");
       if (u.pathname !== "/callback") return res.writeHead(404, { connection: "close" }).end();
