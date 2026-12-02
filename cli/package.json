@@ -1,0 +1,17 @@
+{
+  "name": "inference-tracker",
+  "version": "0.1.0",
+  "description": "Set up AI-call tracking in your repos with your own coding agent",
+  "type": "module",
+  "bin": { "inference-tracker": "bin/inference-tracker.mjs" },
+  "files": ["bin", "skills", "site.json"],
+  "engines": { "node": ">=22.20.0" },
+  "scripts": {
+    "prepack": "node scripts/bundle.mjs"
+  },
+  "dependencies": {
+    "skills": "^1.10.0"
+  },
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/inference-tracker/inference-tracker.git", "directory": "cli" }
+}

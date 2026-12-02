@@ -176,9 +176,12 @@ Then follow [references/adding-tracking.md](references/adding-tracking.md). The 
 - a hand-added piece only where the library can't attach on its own (the providers list says where);
 - a short note in the repo's instructions file for whoever adds the next AI call.
 
-The key: if you were started by `npx inference-tracker track`, it gave you the project's connection
-string; use it. Otherwise ask the person to make a key in the product and paste the string, or to leave it
-for later (then the pull request lists it under "Before it records anything").
+The key: if you were started by `npx inference-tracker`, the environment variable
+`INFERENCE_TRACKER_CONNECTIONS` holds each repo's project and connection string, as JSON
+(`{"acme/photos-api": {"project": "...", "dsn": "https://..."}}`). Use this repo's `dsn` where the start-up
+line needs it, and don't print the variable. If it's missing, or has no `dsn` for this repo, ask the person
+to make a key in the product and paste the string, or to leave it for later (then the pull request lists
+it under "Before it records anything").
 
 ### 6. Check it
 
