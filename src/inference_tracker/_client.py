@@ -35,6 +35,7 @@ import json
 import logging
 import os
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -50,6 +51,37 @@ logger = logging.getLogger("inference_tracker")
 
 _SDK = {"name": "inference-tracker-python", "version": __version__}
 
+# The repo the app's code lives in, "owner/name", as GitHub writes it. Whoever adds init() knows it, on any host.
+REPO_ENV = "INFERENCE_TRACKER_REPO"
+_REPO = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+# Without a repo, the name the deploy host gives the running service says roughly where records come from
+# (Cloud Run and Cloud Functions, Lambda, Fly, Render, Railway, Azure App Service). Only a hint.
+_SERVICE_ENV = (
+    "K_SERVICE",
+    "AWS_LAMBDA_FUNCTION_NAME",
+    "FLY_APP_NAME",
+    "RENDER_SERVICE_NAME",
+    "RAILWAY_SERVICE_NAME",
+    "WEBSITE_SITE_NAME",
+)
+
+
+def clean_repo(repo: Any) -> str | None:
+    """"owner/name" from what init() was given (a GitHub address or a name ending in .git works too), else None."""
+    if not isinstance(repo, str):
+        return None
+    name = re.sub(r"^(?:https?://|git@)?github\.com[/:]", "", repo.strip())
+    name = re.sub(r"\.git$", "", name).strip("/")
+    return name if _REPO.match(name) else None
+
+
+def host_service() -> str | None:
+    for name in _SERVICE_ENV:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value[:200]
+    return None
+
 
 class Client:
     def __init__(
@@ -59,6 +91,7 @@ class Client:
         app: str,
         environment: str | None = None,
         *,
+        repo: str | None = None,
         background: bool = True,
         batch_size: int = 100,
         flush_interval: float = 5.0,
@@ -71,6 +104,7 @@ class Client:
         post: Callable[..., transport.Result] = transport.post,
     ):
         self.url, self.key, self.app, self.environment = url, key, app, environment
+        self.repo, self.service = repo, host_service()
         self.batch_size, self.flush_interval, self.max_queue = batch_size, flush_interval, max_queue
         self.retry_for, self.request_timeout, self.first_retry_delay = retry_for, request_timeout, first_retry_delay
         self.flush_timeout, self.flush_pause = flush_timeout, flush_pause
@@ -176,6 +210,10 @@ class Client:
             with self._lock:
                 lost = self.lost
             body = {"sdk": _SDK, "app": self.app, "environment": self.environment, "lost": lost, "records": batch}
+            if self.repo:
+                body["repo"] = self.repo
+            if self.service:
+                body["service"] = self.service
             result = self._post(self.url, self.key, body, min(self.request_timeout, _left(deadline)))
             if result.outcome == "sent":
                 with self._lock:
@@ -273,16 +311,21 @@ def init(
     key: str | None = None,
     app: str | None = None,
     environment: str | None = None,
+    repo: str | None = None,
     **options: Any,
 ) -> Client | None:
     """Starts sending.
 
-        inference_tracker.init("https://<key>@<host>", environment="prod")
+        inference_tracker.init("https://<key>@<host>", environment="prod", repo="acme/photos-api")
 
     The first argument is the string the product gives when a key is made: where records go, with the key in it.
     INFERENCE_TRACKER_DSN, when set, wins over it, so it can be replaced without changing the code. Nothing else
     from the environment changes where records go: an old INFERENCE_TRACKER_URL or INFERENCE_TRACKER_KEY is ignored.
     The environment comes from INFERENCE_TRACKER_ENVIRONMENT when not passed.
+
+    repo is the GitHub repository this code lives in, "owner/name": it goes with every batch, so the product
+    shows which repo is recording (INFERENCE_TRACKER_REPO when not passed). Without one, the deploy host's name
+    for the running service is sent as a hint.
 
     The older form, init(url=..., key=..., app=...), works as before: there INFERENCE_TRACKER_URL and
     INFERENCE_TRACKER_KEY win over what's passed, and INFERENCE_TRACKER_APP fills in the app. Without a url and key
@@ -306,13 +349,17 @@ def init(
         key = os.environ.get("INFERENCE_TRACKER_KEY") or key
         app = app or os.environ.get("INFERENCE_TRACKER_APP")
     environment = environment or os.environ.get("INFERENCE_TRACKER_ENVIRONMENT")
-    settings = (url, key, app, environment, options) if url and key and (app or dsn is not None) else None
+    given = repo or os.environ.get(REPO_ENV)
+    repo = clean_repo(given)
+    if given and repo is None:
+        logger.warning("inference_tracker: repo %r isn't an owner/name; ignored", given)
+    settings = (url, key, app, environment, repo, options) if url and key and (app or dsn is not None) else None
     with _client_lock:
         if settings == _settings and (settings is None or _client is not None):
             return _client  # the same values again: nothing to do (and, without values, said once already)
         old = _client
         try:
-            _client = Client(url, key, app or "", environment, **options) if settings is not None else None  # type: ignore[arg-type]
+            _client = Client(url, key, app or "", environment, repo=repo, **options) if settings is not None else None  # type: ignore[arg-type]
         except Exception:
             logger.exception("inference_tracker: could not start; records won't be sent")
             _client = None

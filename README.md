@@ -20,7 +20,7 @@ Then one line at startup, with the string you get when you make a key (the addre
 ```python
 import inference_tracker
 
-inference_tracker.init("https://<key>@<host>", environment="prod")
+inference_tracker.init("https://<key>@<host>", environment="prod", repo="acme/photos-api")
 ```
 
 That's all: `init()` attaches to the SDKs the app uses (openai, google-genai, LiteLLM, fal_client, and
@@ -31,7 +31,9 @@ The key can only send records, so it may be written in the code of a private rep
 `INFERENCE_TRACKER_DSN` to replace the whole string without changing the code (a public repo sets it
 there and calls `init()` with nothing). No other variable changes where records go. Without a string,
 nothing is sent and every call below does nothing: no answer is read, no body parsed.
-`INFERENCE_TRACKER_ENVIRONMENT` fills in the environment when it isn't passed. Pass `attach=False` to
+`INFERENCE_TRACKER_ENVIRONMENT` fills in the environment when it isn't passed. `repo` is the GitHub repository
+this code lives in (`owner/name`): it goes with every batch, so the product shows which repo is recording
+(`INFERENCE_TRACKER_REPO` when it isn't passed; without one, the deploy host's service name is sent as a hint). Pass `attach=False` to
 wrap clients yourself instead (below).
 
 The older form, `init(url=..., key=..., app=...)`, still works, with `INFERENCE_TRACKER_URL`,

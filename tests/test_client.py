@@ -337,3 +337,40 @@ def _wait_for(condition, seconds=2.0):
     while not condition():
         assert time.monotonic() < deadline, "timed out"
         time.sleep(0.01)
+
+
+def test_the_repo_goes_with_every_batch(no_global_client, monkeypatch):
+    for name in ("INFERENCE_TRACKER_DSN", "INFERENCE_TRACKER_REPO", "K_SERVICE"):
+        monkeypatch.delenv(name, raising=False)
+    server = FakeServer()
+    inference_tracker.init("https://itk_abc-123@ingest.test", repo="acme/photos-api", background=False, post=server)
+    inference_tracker.record(call())
+    inference_tracker.flush()
+    assert server.bodies[0]["repo"] == "acme/photos-api" and "service" not in server.bodies[0]
+
+
+def test_a_repo_address_is_read_as_owner_and_name_and_a_wrong_one_is_ignored(no_global_client, monkeypatch, caplog):
+    from inference_tracker._client import clean_repo
+
+    assert clean_repo("https://github.com/acme/photos-api.git") == "acme/photos-api"
+    assert clean_repo("git@github.com:acme/photos-api.git") == "acme/photos-api"
+    assert clean_repo("acme/photos.api_v2") == "acme/photos.api_v2"
+    for bad in ("photos-api", "acme/photos/api", "acme/ photos", "", None, 7):
+        assert clean_repo(bad) is None
+    monkeypatch.delenv("INFERENCE_TRACKER_DSN", raising=False)
+    server = FakeServer()
+    with caplog.at_level(logging.WARNING, logger="inference_tracker"):
+        client = inference_tracker.init("https://itk_abc-123@ingest.test", repo="photos-api", background=False, post=server)
+    assert client is not None and client.repo is None  # records still go out
+    assert any("isn't an owner/name" in r.getMessage() for r in caplog.records)
+
+
+def test_the_repo_variable_fills_in_and_the_host_service_is_a_hint(no_global_client, monkeypatch):
+    monkeypatch.delenv("INFERENCE_TRACKER_DSN", raising=False)
+    monkeypatch.setenv("INFERENCE_TRACKER_REPO", "acme/photos-worker")
+    monkeypatch.setenv("K_SERVICE", "photos-worker-prod")
+    server = FakeServer()
+    inference_tracker.init("https://itk_abc-123@ingest.test", background=False, post=server)
+    inference_tracker.record(call())
+    inference_tracker.flush()
+    assert (server.bodies[0]["repo"], server.bodies[0]["service"]) == ("acme/photos-worker", "photos-worker-prod")

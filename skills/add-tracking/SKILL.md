@@ -138,8 +138,11 @@ be there.
 Once per process, at startup, with the string the product gives when a key is made:
 
 ```python
-inference_tracker.init("https://<key>@<host>", environment="prod" or "test")
+inference_tracker.init("https://<key>@<host>", environment="prod" or "test", repo="<owner>/<name>")
 ```
+
+- `repo` is this repository as GitHub names it (`git remote get-url origin`, without the host and `.git`):
+  it tells the product which repo each record came from. Always write it.
 
 - One key per project. It can only send records, so in a private repo it's written in the code: no secret
   to set, and nothing to change at deploy. In a public repo the whole string comes from the environment
