@@ -176,12 +176,14 @@ Then follow [references/adding-tracking.md](references/adding-tracking.md). The 
 - a hand-added piece only where the library can't attach on its own (the providers list says where);
 - a short note in the repo's instructions file for whoever adds the next AI call.
 
-The key: if you were started by `npx inference-tracker`, the environment variable
-`INFERENCE_TRACKER_CONNECTIONS` holds each repo's project and connection string, as JSON
-(`{"acme/photos-api": {"project": "...", "dsn": "https://..."}}`). Use this repo's `dsn` where the start-up
-line needs it, and don't print the variable. If it's missing, or has no `dsn` for this repo, ask the person
-to make a key in the product and paste the string, or to leave it for later (then the pull request lists
-it under "Before it records anything").
+The key: get the repo's connection string with `npx -y inference-tracker@latest connection <owner/name>`
+(it opens the browser to sign in the first time). It prints only the string: write it where the start-up line
+needs it, and don't repeat it in messages.
+- If it lists projects instead, ask the person which project the repo is part of, then run it again with
+  `--project=<id>`. Use the same `--project` in step 8.
+- If it can't give one (the person isn't an admin, or there's no network), ask the person to paste the
+  string from the product, or to leave it for later (then the pull request lists it under "Before it records
+  anything").
 
 ### 6. Check it
 
@@ -231,9 +233,10 @@ Leave out an empty section, except "Not tracked", which says "nothing" when noth
 
 - Save the list to `.inference-tracker/calls.json` (and the same for people in `calls.md`), and the state
   to `.inference-tracker/state.json`: [references/calls-list.md](references/calls-list.md).
-- Send the state: `npx inference-tracker report`. It checks `state.json` against its shape and sends it to
-  the product. If it says the file doesn't fit, fix the file and run it again. If the command isn't
-  available or can't sign in, say so; the file stays for next time.
+- Send the state: `npx -y inference-tracker@latest report` from the repo (with the `--project=<id>` from
+  step 5, if you used one). It checks `state.json` against its shape and sends it to the product. If it says
+  the file doesn't fit, fix the file and run it again. If it can't run or sign in, say so; the file stays for
+  next time.
 - Remove the worktree (`git worktree remove`); the branch stays.
 - End with a short message in the same plain style as the pull request: where the repo stood, where it
   stands now, the pull request's link, and what a person still has to do, in order. For example:

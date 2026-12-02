@@ -4,7 +4,8 @@
 // track (the default): signs in, finds the repo (or the repos in this folder) and its project, installs the
 // track-ai-calls skill into the coding agents on this computer, and starts one of them on it. The agent does
 // the work in its own session, asking its questions there; this command only sets it up.
-// report: sends a run's .inference-tracker/state.json to the product. The skill runs it at the end.
+// connection and report: what the skill runs, in whichever agent and app it was started from: the repo's
+// connection string, and at the end its state. Both sign in through the browser when needed.
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -20,7 +21,6 @@ const PKG = JSON.parse(readFileSync(join(HERE, "..", "package.json"), "utf8"));
 const SKILL = "track-ai-calls";
 const CONFIG = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "inference-tracker");
 const AUTH_FILE = join(CONFIG, "auth.json");
-const CONNECTIONS_ENV = "INFERENCE_TRACKER_CONNECTIONS";
 
 // The product's address: INFERENCE_TRACKER_SITE, else the one this package was built for.
 function site() {
@@ -76,7 +76,8 @@ function openBrowser(url) {
 }
 
 // The browser hands the code back to a server on this computer only (127.0.0.1, a port the system picks).
-async function login() {
+async function login({ quiet = false } = {}) {
+  const say = quiet ? (m = "") => process.stderr.write(m + "\n") : (m = "") => process.stdout.write(m + "\n");
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(16).toString("base64url");
@@ -116,13 +117,13 @@ async function login() {
   return data.token;
 }
 
-async function signedIn() {
+async function signedIn({ quiet = false } = {}) {
   const token = savedToken();
   if (token) {
     const { status } = await api("/api/cli/projects");
     if (status === 200) return token;
   }
-  return login();
+  return login({ quiet });
 }
 
 async function logout() {
@@ -178,16 +179,41 @@ async function lookUp(repo) {
   return data;
 }
 
-// The project of a repo the product doesn't know yet: the projects of the repos beside it first.
-async function chooseProject(repo, all, near) {
-  const label = (p) => `${p.name} ${dim(`(${p.workspace})`)}`;
-  if (!all.length) fail(`You have no projects yet. Make one at ${site()}/projects, then run this again.`);
-  const first = near.length ? near : all;
-  const i = await ask(`Which project is ${bold(repo)} part of?`, [...first.map(label), ...(near.length ? ["Another project"] : []), "Skip this repo"]);
-  if (i < first.length) return first[i];
-  if (!near.length || i === first.length + 1) return null;
-  const j = await ask(`Which project is ${bold(repo)} part of?`, [...all.map(label), "Skip this repo"]);
-  return j < all.length ? all[j] : null;
+// The project a repo belongs to: --project, else the one the product knows it by (connected on GitHub, or
+// reported before). When that isn't clear, the projects are listed and the command stops, so whoever runs
+// it (usually the agent) asks the person and runs it again with --project=<id>.
+async function projectOf(repo, args) {
+  const data = await lookUp(repo);
+  const flag = args.find((a) => a.startsWith("--project="))?.slice("--project=".length);
+  const pick = flag ?? (data.match.length === 1 ? data.match[0] : null);
+  const project = data.projects.find((p) => p.id === pick);
+  if (project) return project;
+  const pool = data.match.length > 1 ? data.projects.filter((p) => data.match.includes(p.id)) : data.projects;
+  if (!pool.length) fail(`No projects yet. Make one at ${site()}/projects, then run this again.`);
+  process.stderr.write(
+    `${flag ? `No project ${flag}. ` : ""}Which project is ${repo} part of? Ask the person, then run this again with --project=<id>:\n` +
+      pool.map((p) => `  --project=${p.id}   ${p.name} (${p.workspace})`).join("\n") +
+      "\n",
+  );
+  process.exit(2);
+}
+
+function repoArg(args) {
+  const named = args.find((a) => !a.startsWith("--"));
+  const repo = named ?? repoOf(process.cwd());
+  if (!repo) fail("Which repo? Run this inside the repo, or name it: owner/name.");
+  return repo;
+}
+
+// connection: the string the repo's start-up line sends records with. Only the string goes to stdout.
+async function connection(args) {
+  await signedIn({ quiet: true });
+  const repo = repoArg(args);
+  const project = await projectOf(repo, args);
+  const { status, data } = await api("/api/cli/connection", { method: "POST", body: { project: project.id } });
+  if (status !== 200) fail(data.message || `Couldn't get the key (${status}).`);
+  process.stderr.write(`${repo} → ${project.name} (--project=${project.id})\n`);
+  say(data.dsn);
 }
 
 // ---- Agents -----------------------------------------------------------------------------------------------
@@ -225,58 +251,32 @@ async function installSkill() {
 
 async function track(args = []) {
   say(bold(`${PKG.name} ${PKG.version}`));
+  say(dim("Your coding agent does the work, on this computer. We never see your code: only each repo's state (counts and call names) is sent."));
   await signedIn();
 
-  const here = process.cwd();
-  const found = reposHere(here);
+  const found = reposHere(process.cwd());
   if (!found.length) fail("No git repo here. Run this in a repo, or in a folder that holds your repos.");
-  const unnamed = found.filter((r) => !r.repo);
-  for (const r of unnamed) say(dim(`Skipped ${r.dir}: no GitHub remote.`));
-  const repos = found.filter((r) => r.repo);
+  const repos = found.filter((r) => r.repo).map((r) => r.repo);
   if (!repos.length) fail("These repos have no GitHub remote, so their records couldn't name them.");
-
-  // Each repo's project, and the connection string its code sends records with.
-  const connections = {};
-  const keys = new Map();
-  const looked = await Promise.all(repos.map((r) => lookUp(r.repo)));
-  const all = looked[0].projects;
-  const byId = new Map(all.map((p) => [p.id, p]));
-  const near = [...new Set(looked.flatMap((l) => l.match))].map((id) => byId.get(id)).filter(Boolean);
-  for (const [i, r] of repos.entries()) {
-    const match = looked[i].match.map((id) => byId.get(id)).filter(Boolean);
-    const p = match.length === 1 ? match[0] : await chooseProject(r.repo, all, match.length ? match : near);
-    if (!p) continue;
-    if (!keys.has(p.id)) {
-      const { status, data } = await api("/api/cli/connection", { method: "POST", body: { project: p.id } });
-      keys.set(p.id, status === 200 ? data.dsn : null);
-      if (status !== 200) say(dim(data.message || "Couldn't get the project's key: the agent will ask for it."));
-    }
-    connections[r.repo] = { project: p.id, name: p.name, dsn: keys.get(p.id) };
-    say(`${bold(r.repo)} → ${p.name}`);
-  }
-  if (!Object.keys(connections).length) fail("Nothing to do.");
 
   say("Installing the skill for your coding agents…");
   const installed = await installSkill();
   const startable = args.includes("--print") ? [] : STARTABLE.filter((a) => (installed.includes(a.id) || !installed.length) && onPath(a.bin));
-
-  const many = Object.keys(connections).length > 1;
-  const prompt = many
-    ? `Use the ${SKILL} skill to bring AI-call tracking up to date in the repos in this folder: ${Object.keys(connections).join(", ")}.`
-    : `Use the ${SKILL} skill to bring this repo's AI-call tracking up to date.`;
-  const env = { ...process.env, [CONNECTIONS_ENV]: JSON.stringify(connections) };
+  const prompt =
+    repos.length > 1
+      ? `Use the ${SKILL} skill to bring AI-call tracking up to date in the repos in this folder: ${repos.join(", ")}.`
+      : `Use the ${SKILL} skill to bring this repo's AI-call tracking up to date.`;
 
   if (!startable.length) {
     say();
     say("Open your coding agent in this folder and say:");
     say(`  ${prompt}`);
-    say(dim(`It needs ${CONNECTIONS_ENV} in its environment for the keys; without it, it asks for them.`));
     return;
   }
   const agent = startable.length === 1 ? startable[0] : startable[await ask("Which agent should do it?", startable.map((a) => a.name))];
   rl?.close();
   say(`Starting ${agent.name}…`);
-  const child = spawn(agent.bin, agent.args(prompt), { stdio: "inherit", env, cwd: here });
+  const child = spawn(agent.bin, agent.args(prompt), { stdio: "inherit", cwd: process.cwd() });
   child.on("exit", (code) => process.exit(code ?? 0));
 }
 
@@ -290,19 +290,8 @@ async function report(args) {
   } catch (e) {
     fail(`Can't read ${file}: ${e.message}`);
   }
-  const flag = args.find((a) => a.startsWith("--project="));
-  let project = flag?.slice("--project=".length);
-  if (!project) {
-    const known = JSON.parse(process.env[CONNECTIONS_ENV] || "{}");
-    const hit = Object.entries(known).find(([repo]) => repo.toLowerCase() === String(state.repo).toLowerCase());
-    project = hit?.[1].project;
-  }
-  if (!savedToken()) await login();
-  if (!project) {
-    const { data } = await api(`/api/cli/projects?repo=${encodeURIComponent(state.repo)}`);
-    if (data.match?.length === 1) project = data.match[0];
-    else fail("Which project is this repo part of? Run it again with --project=<id> (the id is in the project's address).");
-  }
+  await signedIn({ quiet: true });
+  const project = (await projectOf(String(state.repo), args)).id;
   const { status, data } = await api("/api/cli/report", { method: "POST", body: { project, report: state } });
   if (status === 422) fail(`state.json doesn't fit its shape:\n${data.errors.map((e) => `  - ${e}`).join("\n")}`);
   if (status !== 200) fail(data.message || `Couldn't send it (${status}).`);
@@ -316,14 +305,17 @@ const [cmd, ...rest] = argv[0] && !argv[0].startsWith("--print") ? argv : ["trac
 const major = Number(process.versions.node.split(".")[0]);
 if (major < 22) fail(`${PKG.name} needs Node.js 22.20 or later (this is ${process.versions.node}).`);
 
-const COMMANDS = { track: () => track(rest), login: async () => void (await login()), logout, report: () => report(rest) };
+const COMMANDS = { track: () => track(rest), connection: () => connection(rest), report: () => report(rest), login: async () => void (await login()), logout };
 if (cmd === "--version" || cmd === "-v") say(PKG.version);
 else if (cmd === "--help" || cmd === "-h" || !COMMANDS[cmd]) {
   say(`${PKG.name} ${PKG.version}
 
   npx ${PKG.name}           set up tracking in this repo, with your coding agent
   npx ${PKG.name} --print   the same, but print what to tell your agent instead of starting it
-  npx ${PKG.name} report    send .inference-tracker/state.json (the skill runs this)
+  npx ${PKG.name} connection [owner/name] [--project=<id>]
+                              the repo's connection string (the skill runs this)
+  npx ${PKG.name} report [--project=<id>]
+                              send .inference-tracker/state.json (the skill runs this)
   npx ${PKG.name} login     sign in
   npx ${PKG.name} logout    sign out`);
   if (cmd !== "--help" && cmd !== "-h") process.exit(1);
