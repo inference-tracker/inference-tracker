@@ -83,18 +83,27 @@ async function login({ quiet = false } = {}) {
   const state = randomBytes(16).toString("base64url");
 
   const code = await new Promise((done, broke) => {
+    // The browser may ask more than once (a retry, a reload): the answer stays the same for a few seconds
+    // after the code arrives, then the server closes.
+    let got = null;
+    const page = (ok) =>
+      `<!doctype html><meta charset="utf-8"><title>${PKG.name}</title><body style="font:16px system-ui;display:grid;place-items:center;height:90vh;color:#222">` +
+      (ok ? "Signed in. You can close this tab and go back to the terminal." : "Sign-in didn't finish. Go back to the terminal.") +
+      "</body>";
     const server = createServer((req, res) => {
       const u = new URL(req.url, "http://127.0.0.1");
-      if (u.pathname !== "/callback") return res.writeHead(404).end();
-      const ok = u.searchParams.get("state") === state && u.searchParams.get("code");
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(
-        `<!doctype html><meta charset="utf-8"><title>${PKG.name}</title><body style="font:16px system-ui;display:grid;place-items:center;height:90vh;color:#222">` +
-          (ok ? "Signed in. You can close this tab and go back to the terminal." : "Sign-in didn't finish. Go back to the terminal.") +
-          "</body>",
-      );
-      server.close();
-      ok ? done(u.searchParams.get("code")) : broke(new Error(u.searchParams.get("error") === "refused" ? "Sign-in was cancelled." : "Sign-in didn't finish."));
+      if (u.pathname !== "/callback") return res.writeHead(404, { connection: "close" }).end();
+      const ok = u.searchParams.get("state") === state && !!u.searchParams.get("code");
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", connection: "close" });
+      res.end(page(ok || !!got));
+      if (got) return;
+      if (!ok) {
+        server.close();
+        return broke(new Error(u.searchParams.get("error") === "refused" ? "Sign-in was cancelled." : "Sign-in didn't finish."));
+      }
+      got = u.searchParams.get("code");
+      setTimeout(() => server.close(), 3000);
+      done(got);
     });
     server.listen(0, "127.0.0.1", () => {
       const port = server.address().port;
