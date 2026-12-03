@@ -190,9 +190,16 @@ else there is no usage), and copies made with `with_options`. An OpenAI client p
 is recorded as Vertex, with its project and location. Works with the OpenAI Agents SDK: pass the
 tracked `AsyncOpenAI` to `set_default_openai_client` or to a model.
 
-Calls to OpenAI's API made without the `openai` package (`httpx.post("https://api.openai.com/v1/decisions",
-...)`, or with `requests`) are recorded too, once `init()` has attached: one record per POST to an inference
-endpoint, with the model, the usage the answer reports and the `x-request-id`. A streamed one is recorded
+A raw `client.post(...)` is recorded too, on a tracked client: to an images route on any client, and to any
+inference route on an Azure client, since Azure AI Foundry gives some models a route of their own
+(FLUX.2-pro at `/flux-2-pro`). An answer from such a route is read by its shape: image data as images,
+anything else as a response. Clients `init()` attached to leave `client.post` alone: wrap the client with
+`inference_tracker.openai.track(...)` for these.
+
+Calls to OpenAI's or Azure's API made without the `openai` package (`httpx.post("https://api.openai.com/v1/decisions",
+...)`, a POST to `https://<resource>.services.ai.azure.com/flux-2-pro`, or with `requests`) are recorded too,
+once `init()` has attached: one record per POST to an inference endpoint, with the model, the usage the answer
+reports and the `x-request-id`; Azure's also note the resource. A streamed one is recorded
 without usage, since its answer isn't read. With `attach=False`, watch the session yourself:
 `inference_tracker.openai.track_http(httpx.Client())`.
 

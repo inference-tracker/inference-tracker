@@ -272,6 +272,45 @@ def test_a_streamed_plain_http_call_is_recorded_without_reading_the_stream(sent)
     assert [(r.model, r.request_id) for r in sent] == [("gpt-5.4-mini", "req_1")]
 
 
+FLUX = {"created": 1, "data": [{"b64_json": "..."}]}
+
+
+def test_a_plain_http_call_to_a_model_s_own_route_on_foundry_is_recorded_as_azure(sent):
+    http, _ = openai_over_http(FLUX)
+    with context(user_id="u1"):
+        http.post("https://acme-resource.services.ai.azure.com/flux-2-pro?api-version=preview",
+                  json={"model": "FLUX.2-pro", "prompt": "a cat"}, headers={"api-key": "secret"})  # fmt: skip
+    [r] = sent
+    assert (r.provider, r.model, r.request_id, r.user_id) == ("azure.ai.openai", "FLUX.2-pro", "req_1", "u1")
+    assert r.units == {"images": 1}
+    assert r.settings == {"azure_resource": "acme-resource"}
+
+
+def test_a_plain_http_chat_call_to_an_azure_deployment_is_recorded(sent):
+    http, _ = openai_over_http(CHAT)
+    http.post("https://acme.openai.azure.com/openai/deployments/chat-prod/chat/completions?api-version=2026-10-01",
+              json={"messages": []})  # fmt: skip
+    assert [(r.provider, r.model, r.units["input_tokens"]) for r in sent] == [("azure.ai.openai", "gpt-4o-mini", 5)]
+
+
+def test_requests_to_azure_that_are_not_calls_pass_unseen(sent):
+    http, _ = openai_over_http({}, {})
+    http.post("https://acme.openai.azure.com/openai/files", files={"file": ("a.jsonl", b"{}")})
+    http.get("https://acme.openai.azure.com/openai/models")
+    assert sent == []
+
+
+def test_the_openai_package_on_azure_is_recorded_once(sent):
+    client = openai.OpenAI(
+        api_key="sk-test",
+        base_url="https://acme-resource.services.ai.azure.com/openai/v1/",
+        http_client=httpx.Client(transport=httpx.MockTransport(Server(CHAT))),
+        max_retries=0,
+    )
+    ask(client)
+    assert [(r.provider, r.settings.get("azure_resource")) for r in sent] == [("azure.ai.openai", "acme-resource")]
+
+
 def test_a_call_litellm_makes_over_http_is_left_to_litellm(sent):
     http, _ = openai_over_http(DECISION)
     made_by_litellm = {"__name__": "litellm.llms.custom_httpx", "decide": decide, "http": http}

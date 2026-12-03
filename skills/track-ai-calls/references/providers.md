@@ -17,7 +17,7 @@ Each provider has:
   added by hand, or **not yet** (see "A call nothing covers").
 - **`provider`:** the name used in `calls.json` and in records.
 
-Library pieces are those of `inference-tracker` 0.10. Check its README for the version you install.
+Library pieces are those of `inference-tracker` 0.11. Check its README for the version you install.
 
 ## The providers, most used first
 
@@ -30,7 +30,10 @@ Library pieces are those of `inference-tracker` 0.10. Check its README for the v
 - **Provider by address, not by package:** an OpenAI client with a `base_url` pointed at Vertex, Azure, a
   router or a local server is that provider. Say both.
 - **Library:** `init()`: responses, chat completions, images, embeddings, moderations, streams; the OpenAI
-  Agents SDK too. Raw HTTP to these addresses: `inference_tracker.openai.track_http(client)`.
+  Agents SDK too; and plain HTTP (`httpx`, `requests`) to OpenAI's and Azure's addresses, Foundry's own model
+  routes included (`/flux-2-pro`). A raw `client.post(...)` on an openai client is recorded only when the
+  client is wrapped: `inference_tracker.openai.track(client)` (images routes on any client, any inference
+  route on Azure). `init()` alone leaves `client.post` alone.
 - **`provider`:** `openai`, `azure.ai.openai`, or the provider at the address (`gcp.vertex_ai`).
 
 ### Anthropic

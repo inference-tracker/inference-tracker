@@ -183,6 +183,41 @@ def test_raw_post_to_an_images_route_is_tracked_like_images(records):
     assert "kid" not in repr(r.to_wire())
 
 
+class FoundryModels:
+    """Azure AI Foundry, where some models have a route of their own: FLUX.2-pro answers at /flux-2-pro."""
+
+    def __init__(self, base_url="https://acme-resource.services.ai.azure.com/"):
+        self.base_url = base_url
+
+    async def post(self, path, *, body=None, cast_to=None):
+        return {"/flux-2-pro": IMAGES, "/chat/completions": CHAT}.get(path.split("?")[0], {"ok": True})
+
+
+def test_a_raw_post_to_a_model_s_own_route_on_azure_is_read_by_its_shape(records):
+    client = track(FoundryModels())
+    body = {"model": "FLUX.2-pro", "prompt": "a photo of my kid", "size": "1024x1024"}
+    assert asyncio.run(client.post("/flux-2-pro?api-version=preview", body=body, cast_to=object)) is IMAGES
+    (r,) = records
+    assert (r.provider, r.model, r.status, r.request_id) == ("azure.ai.openai", "FLUX.2-pro", "ok", "req_img")
+    assert r.units["images"] == 2
+    assert r.settings == {"size": "1024x1024", "azure_resource": "acme-resource"}
+
+
+def test_a_raw_post_to_a_named_route_on_azure_is_read_its_own_way(records):
+    client = track(FoundryModels())
+    asyncio.run(client.post("/chat/completions", body={"model": "gpt-5.4-nano", "messages": []}, cast_to=object))
+    assert [(r.model, r.units) for r in records] == [("gpt-5.4-nano", {"input_tokens": 50, "output_tokens": 10})]
+
+
+def test_raw_posts_that_are_not_calls_or_not_on_azure_pass_unrecorded(records):
+    azure = track(FoundryModels())
+    for path in ("/files", "/openai/batches", "/fine_tuning/jobs", "/responses/resp_1/cancel"):
+        asyncio.run(azure.post(path, body={"x": 1}, cast_to=object))
+    openai_own = track(FoundryModels(base_url="https://api.openai.com/v1/"))
+    asyncio.run(openai_own.post("/flux-2-pro", body={"model": "x"}, cast_to=object))
+    assert records == []
+
+
 class FormatError(Exception):
     """Stands in for pydantic's ValidationError: the answer didn't fit the format the app asked for."""
 

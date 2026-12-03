@@ -11,8 +11,10 @@ endpoints/openapi, or the same on a regional <region>-aiplatform.googleapis.com 
 
 Tracked, one "call" record each (the whole call is seen here): responses.create / parse,
 chat.completions.create / parse (and beta.chat.completions.parse), embeddings.create, moderations.create,
-images.generate / edit, and a raw client.post() to an images route ("/images/generations",
-"/images/edits"), which is how Azure AI Foundry's other image models (FLUX, for example) are called. The
+images.generate / edit, and a raw client.post(): to an images route ("/images/generations", "/images/edits")
+on any client, and to any inference route on an Azure client, which is how Azure AI Foundry's other models are
+called, each at its own route (FLUX.2-pro at "/flux-2-pro", for example). Such an answer is read by its shape:
+image data is read as images, anything else as a response. The
 with_raw_response and with_streaming_response versions of responses, chat.completions, embeddings and
 moderations .create are tracked too, when the app parses the answer (response.parse()), which is how the
 OpenAI Agents SDK streams. A copy of the client (with_options, copy) is tracked like the client.
@@ -406,47 +408,70 @@ class _Stream:
 
 
 def _images_post(method: Callable[..., Any], is_async: bool, where: _Where) -> Callable[..., Any]:
-    """client.post(path, body=..., cast_to=...): tracked like images.generate when path is an images route,
-    passed through otherwise."""
+    """client.post(path, body=..., cast_to=...): recorded when it's an inference call (_raw_route), passed through
+    otherwise."""
 
-    def images_body(args: tuple, kwargs: dict) -> dict | None:
-        route = kwargs.get("path", args[0] if args else None)
-        body = kwargs.get("body")
-        if isinstance(route, str) and "/images/" in route and isinstance(body, dict):
-            return body
-        return None
+    def route_of(args: tuple, kwargs: dict) -> Path | None | bool:
+        if not isinstance(kwargs.get("body"), dict):
+            return False
+        return _raw_route(kwargs.get("path", args[0] if args else None), where)
 
     if is_async:
 
         async def tracked_async(*args: Any, **kwargs: Any) -> Any:
-            body = images_body(args, kwargs)
-            if body is None:
+            path = route_of(args, kwargs)
+            if path is False:
                 return await method(*args, **kwargs)
-            call = _start(where, body)
+            call = _start(where, kwargs["body"])
             try:
                 response = await method(*args, **kwargs)
             except BaseException as e:
-                _end(call, ("images",), None, e)
+                _end(call, path or ("responses",), None, e)
                 raise
-            _end(call, ("images",), response, None)
+            _end(call, path or _by_shape(response), response, None)
             return response
 
         return tracked_async
 
     def tracked(*args: Any, **kwargs: Any) -> Any:
-        body = images_body(args, kwargs)
-        if body is None:
+        path = route_of(args, kwargs)
+        if path is False:
             return method(*args, **kwargs)
-        call = _start(where, body)
+        call = _start(where, kwargs["body"])
         try:
             response = method(*args, **kwargs)
         except BaseException as e:
-            _end(call, ("images",), None, e)
+            _end(call, path or ("responses",), None, e)
             raise
-        _end(call, ("images",), response, None)
+        _end(call, path or _by_shape(response), response, None)
         return response
 
     return tracked
+
+
+def _raw_route(route: Any, where: _Where) -> Path | None | bool:
+    """How to read a raw post's answer: a path; None to read it by its shape; False when it isn't an inference
+    call. An images route is a call on any client. On an Azure client every route is, except those that aren't
+    inference (files, batches, fine-tuning...): Foundry gives some models a route of their own."""
+    if not isinstance(route, str):
+        return False
+    parts = [p for p in route.split("?")[0].split("/") if p]
+    if "images" in parts:
+        return ("images",)
+    if where.provider != AZURE or not parts or parts[-1] == "cancel" or any(p in _NOT_CALLS for p in parts):
+        return False
+    for p in parts:
+        if p in _ENDPOINTS or p == "responses":
+            return _ENDPOINTS.get(p, ("responses",))
+    return None
+
+
+def _by_shape(response: Any) -> Path:
+    """How to read an answer from a route nobody named: image data is images, anything else a response."""
+    data = get(response, "data")
+    if isinstance(data, list) and data and any(get(d, "b64_json") or get(d, "url") for d in data):
+        return ("images",)
+    return ("responses",)
 
 
 def _where(client: Any) -> _Where:
@@ -639,8 +664,11 @@ def _as_vertex(units: dict[str, float], total: Any, call: _Call) -> dict[str, fl
 # --- over plain HTTP ---------------------------------------------------------------------------------
 #
 # An app may call OpenAI's API without the openai package: httpx.post("https://api.openai.com/v1/decisions",
-# json=..., headers=...). Once init() has attached, every httpx and requests session is watched (see _attach),
-# and a POST to OpenAI's API is recorded as one "call", the same as the wrapper records it: the model and the
+# json=..., headers=...), or Azure's (Azure OpenAI and Azure AI Foundry: <resource>.openai.azure.com,
+# <resource>.services.ai.azure.com, <resource>.cognitiveservices.azure.com), where some models have a route of
+# their own ("/flux-2-pro"); such an answer is read by its shape, as for a raw post. Once init() has attached,
+# every httpx and requests session is watched (see _attach), and a POST to either API is recorded as one "call",
+# the same as the wrapper records it: the model and the
 # usage the answer reports, the settings that change the price, the x-request-id header as the request id when
 # the answer has no id. An endpoint added after this was written is recorded too, since every inference
 # endpoint is a POST and reports its usage the same way.
@@ -652,6 +680,7 @@ def _as_vertex(units: dict[str, float], total: Any, call: _Call) -> dict[str, fl
 # comes.
 
 HOSTS = ("api.openai.com",)  # and regional ones: eu.api.openai.com
+AZURE_HOSTS = (".openai.azure.com", ".services.ai.azure.com", ".cognitiveservices.azure.com")
 # First part of the path (after /v1) of requests that aren't an inference call.
 _NOT_CALLS = frozenset(
     {
@@ -679,8 +708,11 @@ def track_http(client: Any) -> Any:
 
 
 def _http_where(ex: Any) -> _Where:
-    """OpenAI, with the hint of the key the request sent."""
+    """OpenAI, with the hint of the key the request sent; or Azure, with the resource its host names."""
     try:
+        host = (ex.host or "").lower()
+        if host.endswith(AZURE_HOSTS):
+            return _Where(AZURE, {"azure_resource": host.split(".")[0]})
         hint = key_hint(ex.request_headers.get("authorization"))
     except Exception:
         hint = None
@@ -691,14 +723,14 @@ class _HttpWatcher:
     name = "openai"
 
     def accepts(self, host: str) -> bool:
-        return host in HOSTS or host.endswith(".api.openai.com")
+        return host in HOSTS or host.endswith(".api.openai.com") or host.endswith(AZURE_HOSTS)
 
     def wants_body(self, ex: Any) -> bool:
-        return self._path(ex) is not None and not _streamed(ex)
+        return self._path(ex) is not False and not _streamed(ex)
 
     def seen(self, ex: Any) -> None:
         path = self._path(ex)
-        if path is None:
+        if path is False:
             return
         body = ex.request_json()
         call = _start(_http_where(ex), body if isinstance(body, dict) else {})
@@ -712,33 +744,36 @@ class _HttpWatcher:
             error_type = code(get(answer, "error", "code")) or code(get(answer, "error", "type")) or f"http_{ex.status}"
             answer = {}
         if not get(answer, "id"):
-            answer = {**answer, "id": ex.headers.get("x-request-id")}  # the Decisions API's answer has no id
-        _end(call, path, answer, None, error_type)
+            answer = {**answer, "id": ex.headers.get("x-request-id") or ex.headers.get("apim-request-id")}
+        _end(call, path or _by_shape(answer), answer, None, error_type)
 
     def failed(self, ex: Any) -> None:
         path = self._path(ex)
-        if path is None:
+        if path is False:
             return
         body = ex.request_json()
         call = _start(_http_where(ex), body if isinstance(body, dict) else {})
         if call is not None:
             call.clock = ex.clock
             call.record.started_at = ex.started_at
-            _end(call, path, None, ex.error)
+            _end(call, path or ("responses",), None, ex.error)
 
-    def _path(self, ex: Any) -> Path | None:
-        """The wrapper's path for this request, None when it isn't an inference call this watcher records."""
+    def _path(self, ex: Any) -> Path | None | bool:
+        """How to read this request's answer (None: by its shape), False when it isn't an inference call this
+        watcher records."""
         try:
             if ex.method != "POST" or ex.request_headers.get("x-stainless-lang") is not None or _from_litellm():
-                return None
+                return False
+            if (ex.host or "").lower().endswith(AZURE_HOSTS):
+                return _raw_route(ex.path, _Where(AZURE))
             parts = [p for p in ex.path.split("/") if p]
             if parts and parts[0].startswith("v") and parts[0][1:].isdigit():
                 parts = parts[1:]
             if not parts or parts[0] in _NOT_CALLS or parts[-1] == "cancel":
-                return None
+                return False
             return _ENDPOINTS.get(parts[0], ("responses",))
         except Exception:
-            return None
+            return False
 
 
 def _streamed(ex: Any) -> bool:

@@ -5,7 +5,7 @@ updating an older setup · the note for the next person · things that went wron
 
 ## The dependency
 
-Add `inference-tracker>=0.10,<1` to every dependency list a deployed process installs from: the repo's
+Add `inference-tracker>=0.11,<1` to every dependency list a deployed process installs from: the repo's
 main one, and each app's own list (a fal app often installs from its own). Don't regenerate a lock file the
 team doesn't regenerate; add the one line the way the file already lists packages.
 
@@ -79,11 +79,13 @@ library with every call recorded exactly as before. Recognise it by what sends t
 
 The move:
 
-1. Pin `inference-tracker>=0.10,<1` where the old version or the copy was.
+1. Pin `inference-tracker>=0.11,<1` where the old version or the copy was.
 2. Replace the old start-up with one `init("https://<key>@<host>", environment=..., repo="<owner>/<name>")`
    per process. The string replaces the old address, key and app name.
 3. Remove the wrappers around clients the library now records on its own. Keep the hand-added pieces the
-   providers list still lists.
+   providers list still lists. Remove a call recorded by hand with the general call
+   (`inference_tracker.record(...)`) once the library records it on its own, and the note that said why,
+   or the call is counted twice.
 4. Keep every `context(...)`, decorator and parent link that says who a call is for. Rewrite one only if
    its import moves.
 5. Remove the app's own sending module, and every import of it, once nothing uses it.

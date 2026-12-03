@@ -127,8 +127,9 @@ Then say where the repo stands, in one line, as one of:
 
 - **Not tracked:** no library, no start-up line.
 - **Tracked, needs updating:** tracking is there but behind. Name each thing behind: a library version
-  before 0.10, the app's own sending code, a start-up line without `repo=`, calls without a user, AI calls
-  added since, a process that never starts the tracker.
+  before 0.11, the app's own sending code, a start-up line without `repo=`, calls without a user, AI calls
+  added since, a process that never starts the tracker, a call recorded by hand that this library version
+  now records on its own (it would be counted twice).
 - **Tracked:** nothing missing that the code shows.
 - **No AI calls.**
 
@@ -181,7 +182,7 @@ git worktree add .inference-tracker/worktree -b inference-tracker/track origin/<
 
 Then follow [references/adding-tracking.md](references/adding-tracking.md). The change is small:
 
-- the library in each dependency list that a deployed process installs from, as `inference-tracker>=0.10,<1`;
+- the library in each dependency list that a deployed process installs from, as `inference-tracker>=0.11,<1`;
 - one start-up line per process, naming the repo;
 - one `context` per place where work for a user starts (a request handler, a job, a webhook);
 - a hand-added piece only where the library can't attach on its own (the providers list says where);
