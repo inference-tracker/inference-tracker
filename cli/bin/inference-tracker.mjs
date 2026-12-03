@@ -193,7 +193,7 @@ async function ask(question, choices) {
   say(question);
   choices.forEach((c, i) => say(`  ${i + 1}. ${c}`));
   for (;;) {
-    const a = (await rl.question(dim(`Number (1-${choices.length}): `))).trim();
+    const a = (await rl.question(dim(`Number (1-${choices.length}): `)).catch(() => fail("Cancelled."))).trim();
     const n = Number(a || "1");
     if (Number.isInteger(n) && n >= 1 && n <= choices.length) return n - 1;
   }
@@ -253,6 +253,22 @@ const STARTABLE = [
   { id: "gemini-cli", name: "Gemini CLI", bin: "gemini", args: (p) => ["-i", p] },
   { id: "cursor", name: "Cursor", bin: "cursor-agent", args: (p) => [p] },
 ];
+// Desktop apps that run a coding agent (macOS). They can't be started with a message, so picking one copies
+// the message, opens the app, and says what to paste where. The skill is installed for them all the same.
+const APPS = [
+  { app: "Claude", name: "Claude desktop app" },
+  { app: "Codex", name: "Codex app" },
+  { app: "ChatGPT", name: "ChatGPT desktop app (Codex)" },
+  { app: "Cursor", name: "Cursor" },
+  { app: "Windsurf", name: "Windsurf" },
+  { app: "Visual Studio Code", name: "VS Code" },
+  { app: "Zed", name: "Zed" },
+];
+const appsHere = () =>
+  process.platform !== "darwin"
+    ? []
+    : APPS.filter((a) => [join("/Applications", `${a.app}.app`), join(homedir(), "Applications", `${a.app}.app`)].some((p) => existsSync(p)));
+
 const onPath = (bin) => spawnSync(process.platform === "win32" ? "where" : "which", [bin], { stdio: "ignore" }).status === 0;
 
 // Installs the skill shipped in this package for every coding agent found on this computer, for the person
@@ -303,11 +319,24 @@ async function track(args = []) {
     say(`  ${prompt}`);
   };
 
-  // Always the person's choice, whatever is installed: the terminal agents found here, or any other
-  // agent or app (the skill is installed for those too).
-  if (args.includes("--print") || !startable.length || !process.stdin.isTTY) return printIt();
-  const i = await ask("Which agent should do it?", [...startable.map((a) => a.name), "Another agent or app (show me what to say)"]);
-  if (i === startable.length) return printIt();
+  // Always the person's choice, whatever is installed: a terminal agent found here (started with the
+  // message), a desktop app (the message copied), or any other agent (the message printed).
+  const apps = appsHere();
+  if (args.includes("--print") || !process.stdin.isTTY || (!startable.length && !apps.length)) return printIt();
+  const choices = [...startable.map((a) => a.name), ...apps.map((a) => a.name), "Another agent or app (show me what to say)"];
+  const i = await ask("Which agent should do it?", choices);
+  if (i >= startable.length + apps.length) return printIt();
+  if (i >= startable.length) {
+    const app = apps[i - startable.length];
+    rl?.close();
+    const copied = spawnSync("pbcopy", { input: prompt }).status === 0;
+    spawnSync("open", ["-a", app.app]);
+    say();
+    say(`${copied ? "The message is copied. " : ""}In ${app.name}, open this folder and ${copied ? "paste it" : "say"}:`);
+    say(`  ${process.cwd()}`);
+    if (!copied) say(`  ${prompt}`);
+    return;
+  }
   const agent = startable[i];
   rl?.close();
   say(`Starting ${agent.name}…`);
