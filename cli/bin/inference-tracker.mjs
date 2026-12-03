@@ -244,10 +244,13 @@ async function connection(args) {
 
 // ---- Agents -----------------------------------------------------------------------------------------------
 
-// The agents this command can start, with the skill installed: how each takes a first message.
+// Terminal agents this command can start with a first message, from each one's own docs (2026-12-03).
+// Any other agent or app (a desktop app, an IDE) gets the skill all the same, and the message to paste.
 const STARTABLE = [
   { id: "claude-code", name: "Claude Code", bin: "claude", args: (p) => [p] },
   { id: "codex", name: "Codex", bin: "codex", args: (p) => [p] },
+  { id: "opencode", name: "OpenCode", bin: "opencode", args: (p) => ["--prompt", p] },
+  { id: "gemini-cli", name: "Gemini CLI", bin: "gemini", args: (p) => ["-i", p] },
   { id: "cursor", name: "Cursor", bin: "cursor-agent", args: (p) => [p] },
 ];
 const onPath = (bin) => spawnSync(process.platform === "win32" ? "where" : "which", [bin], { stdio: "ignore" }).status === 0;
@@ -258,7 +261,8 @@ async function installSkill() {
   const { detectAgents, installSkills } = await import("skills");
   const { agents } = await detectAgents({ cwd: process.cwd() });
   const ids = agents.map((a) => a.id ?? a);
-  const targets = ids.length ? ids : ["universal"];
+  // Always the shared folder too (.agents/skills), which agents and apps not detected here still read.
+  const targets = [...new Set([...ids, "universal"])];
   // Packed, the skill is in the package; in a checkout of the repo, it's next to this folder.
   const packed = join(HERE, "..", "skills");
   const source = existsSync(packed) ? packed : join(HERE, "..", "..", "skills");
@@ -286,20 +290,25 @@ async function track(args = []) {
   if (!repos.length) fail("These repos have no GitHub remote, so their records couldn't name them.");
 
   say("Installing the skill for your coding agents…");
-  const installed = await installSkill();
-  const startable = args.includes("--print") ? [] : STARTABLE.filter((a) => (installed.includes(a.id) || !installed.length) && onPath(a.bin));
+  await installSkill();
+  const startable = STARTABLE.filter((a) => onPath(a.bin));
   const prompt =
     repos.length > 1
       ? `Use the ${SKILL} skill to bring AI-call tracking up to date in the repos in this folder: ${repos.join(", ")}.`
       : `Use the ${SKILL} skill to bring this repo's AI-call tracking up to date.`;
-
-  if (!startable.length) {
+  const printIt = () => {
+    rl?.close();
     say();
     say("Open your coding agent in this folder and say:");
     say(`  ${prompt}`);
-    return;
-  }
-  const agent = startable.length === 1 ? startable[0] : startable[await ask("Which agent should do it?", startable.map((a) => a.name))];
+  };
+
+  // Always the person's choice, whatever is installed: the terminal agents found here, or any other
+  // agent or app (the skill is installed for those too).
+  if (args.includes("--print") || !startable.length || !process.stdin.isTTY) return printIt();
+  const i = await ask("Which agent should do it?", [...startable.map((a) => a.name), "Another agent or app (show me what to say)"]);
+  if (i === startable.length) return printIt();
+  const agent = startable[i];
   rl?.close();
   say(`Starting ${agent.name}…`);
   const child = spawn(agent.bin, agent.args(prompt), { stdio: "inherit", cwd: process.cwd() });
