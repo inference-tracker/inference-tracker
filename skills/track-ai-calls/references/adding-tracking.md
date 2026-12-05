@@ -5,11 +5,17 @@ updating an older setup · the note for the next person · things that went wron
 
 ## The dependency
 
-Add `inference-tracker>=0.11,<1` to every dependency list a deployed process installs from: the repo's
-main one, and each app's own list (a fal app often installs from its own). Don't regenerate a lock file the
-team doesn't regenerate; add the one line the way the file already lists packages. A repo that pins every
-package exactly (`==`) gets the latest version pinned the same way (`inference-tracker==0.11.0`); update its
-lock file only the way the team does (the same tool and command).
+Add the library to every dependency list a deployed process installs from: the repo's main one, and each
+app's own list (a fal app often installs from its own; in a monorepo, each deployed package's `package.json`).
+
+- Python: `inference-tracker>=0.11,<1`.
+- Node: `"@inference-tracker/node": "^0.1.0"`, with the repo's own package manager (`npm`, `pnpm`, `yarn`, as
+  its lock file shows).
+
+Don't regenerate a lock file the team doesn't regenerate; add the one line the way the file already lists
+packages. A repo that pins every package exactly gets the latest version pinned the same way
+(`inference-tracker==0.11.0`, `"@inference-tracker/node": "0.1.0"`); update its lock file only the way the team
+does (the same tool and command).
 
 ## The start-up line
 
@@ -21,6 +27,17 @@ import inference_tracker
 inference_tracker.init("https://<key>@<host>", environment="prod", repo="<owner>/<name>")
 ```
 
+```ts
+import * as inferenceTracker from '@inference-tracker/node';
+
+inferenceTracker.init('https://<key>@<host>', { environment: 'prod', repo: '<owner>/<name>' });
+```
+
+- In Node, the line runs before the AI SDKs are imported. In code compiled to CommonJS, a first import of the
+  app's tracker file does it. In ES modules, imports run before the file's own code: put `init()` in its own
+  file and import it first in the entry file (or start Node with `--import`). In Next.js, `init()` goes in
+  `instrumentation.ts`'s `register()`, for the Node.js runtime. A client made earlier is still recorded, but on
+  Node 22 without its usage.
 - `repo` is this repo as GitHub names it. Always write it: it tells the product which repo each record
   came from.
 - `environment` from the app's own setting for it (an environment variable, a config value), not hard-coded
@@ -31,9 +48,10 @@ inference_tracker.init("https://<key>@<host>", environment="prod", repo="<owner>
 - The key can only send records. In a private repo it's written in the code: no secret to set. In a public
   repo, leave the string out of the code (`inference_tracker.init(repo=...)`) and set
   `INFERENCE_TRACKER_DSN` where it deploys. Without a string nothing is sent and the app runs as before.
-- **Serverless functions that freeze between requests** (Cloud Functions, Lambda, Cloud Run by default):
-  `init(..., background=False)`, and `flush=True` on the outermost context, so records go out before the
-  function ends.
+- **Serverless functions that freeze between requests** (Cloud Functions, Lambda, Vercel functions, Cloud Run
+  by default): `init(..., background=False)` and `flush=True` on the outermost context (Node:
+  `{ background: false }` and `context({ ..., flush: true }, fn)`), so records go out before the function ends.
+  Where the host lets work run after the response (Next.js `after()`, Vercel's `waitUntil()`), flush there.
 - A local emulator with dummy secrets: send nothing there.
 - If the repo has a rule about what loads at start-up (cold starts, lazy imports), add a line to it saying
   why `init()` runs at start-up: clients made before it aren't tracked.
@@ -48,6 +66,10 @@ with inference_tracker.context(user_id=user_id, task_id=task_id):
     ...
 ```
 
+```ts
+await inferenceTracker.context({ userId, taskId }, () => work());
+```
+
 - The app's own stable user id (the one its analytics and payments use). Never an email.
 - When many handlers wrap their whole body the same way, write it once: a small decorator in the app's
   tracker file that gets `(user_id, task_id)` from the arguments. If finding them fails, log it and run the
@@ -58,7 +80,13 @@ with inference_tracker.context(user_id=user_id, task_id=task_id):
 - Don't name calls in code. Each record carries the functions that made it, and the product names calls
   from those. Add `call_name` only where two places would otherwise look the same.
 - Calls made on another thread or a background loop must still see the context: check one. A plain
-  `ThreadPoolExecutor` drops it: open a `context` inside each worker, with the same task and user.
+  `ThreadPoolExecutor` drops it: open a `context` inside each worker, with the same task and user. In Node the
+  context follows every `await` and callback started inside the block; work picked up later by a loop or a
+  queue that started outside it (a poller, a job queue's worker) opens its own `context` with the job's user
+  and task.
+- Some calls belong to another project (support tickets beside the product, say): name it in `init` and in
+  that work's context (`projects={"support": ...}` and `context(project="support")`; Node: `projects: {...}`
+  and `{ project: 'support' }`). Ask which calls, when the code doesn't say.
 
 **Where the code doesn't know the user, link the call to its parent instead.** The product finds the user
 by walking up: a webhook with a provider's result, a model the team hosts that is called by their own
@@ -120,6 +148,8 @@ AI calls are recorded with inference-tracker (`app/tracker.py`). When you add on
 - where new work starts (a handler, a worker), say who it's for:
   `with inference_tracker.context(user_id=..., task_id=...):`
 ```
+
+In Node, the same with `await inferenceTracker.context({ userId, taskId }, () => ...)`.
 
 ## Things that went wrong before
 

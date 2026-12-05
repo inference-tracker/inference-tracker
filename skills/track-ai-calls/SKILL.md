@@ -1,12 +1,15 @@
 ---
 name: track-ai-calls
-description: Brings one repo's AI-call tracking up to date with inference-tracker, the Python library that records each AI call with the user and task it was for. Reads what the repo already has (the library, the start-up line, who each call is for, open pull requests), does only what's missing, asks only what the code can't answer, and ends with one pull request. Works the same on a repo with no tracking, one tracked by hand or with an older version, and one already fully tracked (then it changes nothing). Use when asked to track a repo's or an app's AI calls, add per-user AI cost, set up or upgrade inference-tracker, or check that tracking is complete. Not for reading costs or bills.
+description: Brings one repo's AI-call tracking up to date with inference-tracker, the Python and Node libraries that record each AI call with the user and task it was for. Reads what the repo already has (the library, the start-up line, who each call is for, open pull requests), does only what's missing, asks only what the code can't answer, and ends with one pull request. Works the same on a repo with no tracking, one tracked by hand or with an older version, and one already fully tracked (then it changes nothing). Use when asked to track a repo's or an app's AI calls, add per-user AI cost, set up or upgrade inference-tracker, or check that tracking is complete. Not for reading costs or bills.
 ---
 
 # Tracking a repo's AI calls
 
-**What you add:** [inference-tracker](https://github.com/inference-tracker/inference-tracker), a Python library
-(`pip install inference-tracker`, imported as `inference_tracker`). Started once per process, it records
+**What you add:** inference-tracker, in the repo's language:
+[Python](https://github.com/inference-tracker/inference-tracker) (`pip install inference-tracker`, imported as
+`inference_tracker`) or [Node](https://github.com/inference-tracker/inference-tracker-node)
+(`npm install @inference-tracker/node`, for JavaScript and TypeScript). Both send the same records to the same
+place with the same connection string. Started once per process, it records
 every AI call the process makes: provider, model, usage, and who it was for. It never records prompts,
 images or outputs, never slows or breaks the app, and without its key sends nothing. Each call's cost
 comes from the provider's bill later, never from a price list. Read its README before changing code.
@@ -115,8 +118,9 @@ Copy this list and tick it as you go:
 - No remote, or no access to it: work on the local default branch and say so at the end.
 - An archived repo (`gh repo view <owner/name> --json isArchived`) takes no pull request: leave it out, say
   so in one line, and don't work on it.
-- The library is Python only. When a repo's calls, or a folder's biggest spend, are in another language,
-  say so in one line now, before the rest of the work: that spend can't be recorded yet.
+- The library is Python and Node; other languages can't be recorded yet. When a repo's calls, or a folder's
+  biggest spend, are in another language (Go, Ruby, Java, code on a phone), say so in one line now, before the
+  rest of the work: that spend can't be recorded yet. A repo with both does each part in its own language.
 
 ### 2. Read where tracking stands
 
@@ -124,9 +128,9 @@ Read the merge branch as the remote has it, and write one line for each:
 
 | Check | How |
 |---|---|
-| The library | `inference-tracker` in a dependency file (`pyproject.toml`, `requirements*.txt`, `setup.py`, and each deployable app's own list). Note the version it allows. |
-| The start-up line | `inference_tracker.init(` in the code: in which process it runs, whether it names `repo=`, where the key comes from. |
-| Who calls are for | `inference_tracker.context(` (or a decorator in the app's tracker file) around the work that makes AI calls. |
+| The library | Python: `inference-tracker` in a dependency file (`pyproject.toml`, `requirements*.txt`, `setup.py`). Node: `@inference-tracker/node` in a `package.json`. Each deployable app's own list too. Note the version it allows. |
+| The start-up line | `init(` from the library in the code: in which process it runs, whether it names the repo (`repo=` in Python, `repo:` in Node), where the key comes from. In Node, whether it runs before the AI SDKs are imported. |
+| Who calls are for | `context(` from the library (or a decorator or helper in the app's tracker file) around the work that makes AI calls. |
 | Older ways | Clients wrapped one by one, an address or key read from `INFERENCE_TRACKER_URL` / `INFERENCE_TRACKER_KEY`, or the app's own module that sends records itself. See "Updating an older setup" in [references/adding-tracking.md](references/adding-tracking.md). |
 | Production | What production runs: the release branch or the deploy tags (the CI and deploy files say which). When it's behind the merge branch on tracking (an older library, calls not tracked there yet), say so: the merge branch can be tracked while production still isn't. |
 | Open pull requests | `gh pr list --state open --search "inference-tracker"`, and branches named like this skill's. Anyone's, not only yours. |
@@ -137,12 +141,12 @@ Then say where the repo stands, in one line, as one of:
 
 - **Not tracked:** no library, no start-up line.
 - **Tracked, needs updating:** tracking is there but behind. Name each thing behind: a library version
-  before 0.11, the app's own sending code, a start-up line without `repo=`, calls without a user, AI calls
+  before 0.11 (Python) or 0.1 (Node), the app's own sending code, a start-up line without `repo=`, calls without a user, AI calls
   added since, a process that never starts the tracker, a call recorded by hand that this library version
   now records on its own (it would be counted twice).
 - **Tracked:** nothing missing that the code shows.
 - **Nothing to record:** every live call is left out on purpose or can't be recorded yet (on the device,
-  another language, a model the team hosts on its own GPUs). Say which ("all TypeScript") and list them.
+  another language, a model the team hosts on its own GPUs). Say which ("all Go") and list them.
 - **No AI calls.**
 
 And separately: **a pull request is open** that adds or changes tracking (yes, with its link, or no).
@@ -195,8 +199,9 @@ git worktree add .inference-tracker/worktree -b inference-tracker/track origin/<
 
 Then follow [references/adding-tracking.md](references/adding-tracking.md). The change is small:
 
-- the library in each dependency list that a deployed process installs from, as `inference-tracker>=0.11,<1`;
-- one start-up line per process, naming the repo;
+- the library in each dependency list that a deployed process installs from: `inference-tracker>=0.11,<1` in
+  Python, `"@inference-tracker/node": "^0.1.0"` in Node;
+- one start-up line per process, naming the repo (in Node, before the AI SDKs are imported);
 - one `context` per place where work for a user starts (a request handler, a job, a webhook);
 - a hand-added piece only where the library can't attach on its own (the providers list says where);
 - a short note in the repo's instructions file for whoever adds the next AI call.
@@ -217,8 +222,9 @@ needs it, and don't repeat it in messages.
 - Import each changed module, and start each changed process locally if the repo says how, with no key:
   the library must stay silent and the app run as before.
 - For each kind of call you touched, run it once against the real SDK with a fake network if you can,
-  and look at the record. Fake every transport the SDK can send through (`httpx`, and `httpx2` for openai
-  3.x, `requests`, `aiohttp`), or block every address but 127.0.0.1, so no test call reaches a provider.
+  and look at the record. Fake every transport the SDK can send through (Python: `httpx`, and `httpx2` for
+  openai 3.x, `requests`, `aiohttp`; Node: `fetch`, and `node:http` / `node:https` that older SDKs and the AWS
+  and Google auth libraries use), or block every address but 127.0.0.1, so no test call reaches a provider.
   Check the record's provider, model, usage, user or parent, and repo. Fake both ends: the provider, and
   where records go. Set `INFERENCE_TRACKER_DSN` to a server of your own on 127.0.0.1 that
   only catches what it's sent (it wins over the string in the code), so no test record ever reaches the
