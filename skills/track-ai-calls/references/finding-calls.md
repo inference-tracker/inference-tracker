@@ -54,6 +54,8 @@ the same code give the same rows:
 - One line that can send to several models (picked from config, or by the request) is one row; list the
   models.
 - Two lines that send requests are two rows, even when they look alike.
+- Asking for a submitted job's status or result is part of the submit's row, not a row of its own (the
+  provider bills the job once): name where the result is fetched in the row's note.
 - Callers that differ in who the call is for stay one row; say so in the row.
 - Scripts, tests, evals, internal tools and code that looks dead are rows too, every run, with the reason
   in the note. Never list one in one run and drop it in the next.

@@ -64,6 +64,10 @@ Each question:
 If your agent has a tool for asking questions with choices, use it; otherwise write the question as a
 short message and wait.
 
+Settle these yourself and list them under what you decided: an internal tool (a script, a command-line tool
+for the team) untouched for months is left out; a call the code shows is for no user (an internal report) is
+the app's own cost.
+
 What only a person decides:
 - who a call is for, when the code doesn't say;
 - whether code that looks dead still runs;
@@ -119,6 +123,7 @@ Read the merge branch as the remote has it, and write one line for each:
 | The start-up line | `inference_tracker.init(` in the code: in which process it runs, whether it names `repo=`, where the key comes from. |
 | Who calls are for | `inference_tracker.context(` (or a decorator in the app's tracker file) around the work that makes AI calls. |
 | Older ways | Clients wrapped one by one, an address or key read from `INFERENCE_TRACKER_URL` / `INFERENCE_TRACKER_KEY`, or the app's own module that sends records itself. See "Updating an older setup" in [references/adding-tracking.md](references/adding-tracking.md). |
+| Production | What production runs: the release branch or the deploy tags (the CI and deploy files say which). When it's behind the merge branch on tracking (an older library, calls not tracked there yet), say so: the merge branch can be tracked while production still isn't. |
 | Open pull requests | `gh pr list --state open --search "inference-tracker"`, and branches named like this skill's. Anyone's, not only yours. |
 | The last list | `.inference-tracker/calls.json` from an earlier run, and the commit it was made on. |
 | The product's view | If whoever started you passed the project's state (records arriving, from which repo, calls without a user), use it. Otherwise skip this check. |
@@ -132,6 +137,9 @@ Then say where the repo stands, in one line, as one of:
   now records on its own (it would be counted twice).
 - **Tracked:** nothing missing that the code shows.
 - **No AI calls.**
+
+A repo whose live calls are all left out on purpose or can't be recorded yet (on the device, another
+language) is **Tracked**: nothing left to do. List those calls.
 
 And separately: **a pull request is open** that adds or changes tracking (yes, with its link, or no).
 

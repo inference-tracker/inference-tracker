@@ -25,8 +25,9 @@ inference_tracker.init("https://<key>@<host>", environment="prod", repo="<owner>
   came from.
 - `environment` from the app's own setting for it (an environment variable, a config value), not hard-coded
   when the same code runs in test and production.
-- A start-up line that already has a string: replace it with the one `connection` gives for this repo. It is
-  the same key; the address may differ (the server's newer address).
+- A start-up line that already has a string with the same key: keep it, even when `connection` gives a
+  different address for the same server (both work). A different address alone is never a reason to change
+  the repo. Write the new string only when the key differs or the line is being rewritten anyway.
 - The key can only send records. In a private repo it's written in the code: no secret to set. In a public
   repo, leave the string out of the code (`inference_tracker.init(repo=...)`) and set
   `INFERENCE_TRACKER_DSN` where it deploys. Without a string nothing is sent and the app runs as before.
