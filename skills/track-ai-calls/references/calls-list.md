@@ -94,7 +94,7 @@ contents, no keys.
   "branch": "main",
   "commit": "4f2c1e9",
   "checked_at": "2026-01-15T10:20:00Z",
-  "library": "inference-tracker>=0.11,<1",
+  "library": "inference-tracker>=0.12,<1",
   "state": "needs_updating",
   "behind": ["no_repo_name"],
   "pull_request": "https://github.com/acme/photos-api/pull/42",

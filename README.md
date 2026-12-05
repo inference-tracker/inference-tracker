@@ -12,7 +12,7 @@ Early work in progress. Python 3.10 or newer, no other packages needed.
 ## Setup
 
 ```
-pip install "inference-tracker>=0.11,<1"
+pip install "inference-tracker>=0.12,<1"
 ```
 
 Then one line at startup, with the string you get when you make a key (the address, with the key in it):
