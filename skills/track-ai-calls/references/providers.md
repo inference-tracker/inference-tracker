@@ -102,6 +102,9 @@ second a machine is on, even with no call running, so list each one even when no
 For each: its name, the hardware, the minimum and maximum machines, what calls it, and the calls it makes to
 others (rows "inside another call").
 
+Only fal and Modal have their own section below. A model on RunPod, Kubernetes (GKE) or bare VMs: list it
+with `kind: machine` and `tracked: no_library_yet`, without asking; its calls can't be recorded yet.
+
 ### fal
 - **Find:** `fal_client` (clients, and module-level `submit` / `run` / `stream`), subclasses of its
   clients, request handles built by hand, `fal.App` (the team's own apps), `@fal-ai/client`. Endpoint ids

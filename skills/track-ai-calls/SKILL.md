@@ -112,6 +112,10 @@ Copy this list and tick it as you go:
   your current branch." When the signals disagree (the default branch says one thing, merged pull requests
   another), ask.
 - No remote, or no access to it: work on the local default branch and say so at the end.
+- An archived repo (`gh repo view <owner/name> --json isArchived`) takes no pull request: leave it out, say
+  so in one line, and don't work on it.
+- The library is Python only. When a repo's calls, or a folder's biggest spend, are in another language,
+  say so in one line now, before the rest of the work: that spend can't be recorded yet.
 
 ### 2. Read where tracking stands
 
@@ -139,7 +143,8 @@ Then say where the repo stands, in one line, as one of:
 - **No AI calls.**
 
 A repo whose live calls are all left out on purpose or can't be recorded yet (on the device, another
-language) is **Tracked**: nothing left to do. List those calls.
+language, a model the team hosts on its own GPUs) is **Tracked**: nothing left to do. Say which in words
+("Tracked: nothing the library can record, all TypeScript") so it isn't read as covered, and list those calls.
 
 And separately: **a pull request is open** that adds or changes tracking (yes, with its link, or no).
 
@@ -212,8 +217,10 @@ needs it, and don't repeat it in messages.
 - Import each changed module, and start each changed process locally if the repo says how, with no key:
   the library must stay silent and the app run as before.
 - For each kind of call you touched, run it once against the real SDK with a fake network if you can,
-  and look at the record: provider, model, usage, the user or parent, the repo. Fake both ends: the
-  provider, and where records go. Set `INFERENCE_TRACKER_DSN` to a server of your own on 127.0.0.1 that
+  and look at the record. Fake every transport the SDK can send through (`httpx`, and `httpx2` for openai
+  3.x, `requests`, `aiohttp`), or block every address but 127.0.0.1, so no test call reaches a provider.
+  Check the record's provider, model, usage, user or parent, and repo. Fake both ends: the provider, and
+  where records go. Set `INFERENCE_TRACKER_DSN` to a server of your own on 127.0.0.1 that
   only catches what it's sent (it wins over the string in the code), so no test record ever reaches the
   product.
 
@@ -248,6 +255,7 @@ Without the key nothing is sent, and every call works exactly as before.
 
 ## Worth knowing
 - <money wasted or a risk seen on the way, at `file:line`, one line each>
+- <when the dependency files pin nothing: merging rebuilds the app with today's versions; say whether they still work>
 
 ## Checks
 - <what was run, and the result>

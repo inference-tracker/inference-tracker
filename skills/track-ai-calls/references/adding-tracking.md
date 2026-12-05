@@ -57,7 +57,8 @@ with inference_tracker.context(user_id=user_id, task_id=task_id):
 - A call made before the task exists (moderating the prompt that creates it) gets the user only.
 - Don't name calls in code. Each record carries the functions that made it, and the product names calls
   from those. Add `call_name` only where two places would otherwise look the same.
-- Calls made on another thread or a background loop must still see the context: check one.
+- Calls made on another thread or a background loop must still see the context: check one. A plain
+  `ThreadPoolExecutor` drops it: open a `context` inside each worker, with the same task and user.
 
 **Where the code doesn't know the user, link the call to its parent instead.** The product finds the user
 by walking up: a webhook with a provider's result, a model the team hosts that is called by their own
