@@ -104,7 +104,8 @@ Copy this list and tick it as you go:
   check it and open the pull request one repo at a time: one pull request per repo. Don't assume the
   repos are one app: repos that call each other usually are, but a folder can also hold unrelated ones.
   Each repo uses the key of the project it belongs to; ask when that isn't clear.
-- Its name as GitHub has it, `owner/name`, from `git remote get-url origin` (drop the host and `.git`).
+- Its name as GitHub has it, `owner/name`: `gh repo view --json nameWithOwner` (a repo that moved to another
+  owner still answers at its old remote address, so the remote alone can give the old name).
 - The branch the team merges into: usually the default branch (`git symbolic-ref
   refs/remotes/origin/HEAD`), but check recent merged pull requests (`gh pr list --state merged`) and
   the CI and deploy files. Work from the remote's copy (`git fetch`), not the local checkout.
