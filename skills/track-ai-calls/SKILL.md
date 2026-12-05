@@ -94,7 +94,7 @@ Copy this list and tick it as you go:
 
 - The repo is the git repository you were started in. **Started in a folder that holds several repos**
   (an app's backend, workers and web app side by side): list them, and ask which to do (recommended: every
-  repo with AI calls). Then read where each stands (step 2) and find the calls in all of them together
+  repo with AI calls). When the request already names the repos, do those without asking. Then read where each stands (step 2) and find the calls in all of them together
   (step 4) before changing any: a call often starts in one repo and ends in another (one submits the work,
   another's webhook gets the result, or the app's own GPU app makes calls of its own). Then make the change,
   check it and open the pull request one repo at a time: one pull request per repo. Don't assume the
@@ -216,7 +216,9 @@ Only go on when these pass, or when you can say exactly why one can't run.
 Commit in small steps with plain messages. Then ask: "Open a pull request into `<merge branch>`?" with
 "Open it (recommended)", "Leave the branch, I'll look first". On yes, push the branch and open it with
 `gh pr create`, ready for review, not a draft. If the push is refused, read why, fix it the way that changes least
-(and say what you changed), or ask.
+(and say what you changed), or ask. If your own agent's permissions refuse the push (not the remote), don't
+retry: save the pull request's text to `.inference-tracker/pr.md` and end with the exact push and `gh pr create`
+commands, so the person can run them as they are.
 
 Write it like a teammate would: short sentences, plain words, no jargon, nothing about how the library
 works inside, no long file lists. Someone who has never heard of inference-tracker should get it in a

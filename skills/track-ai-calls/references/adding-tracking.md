@@ -7,7 +7,9 @@ updating an older setup · the note for the next person · things that went wron
 
 Add `inference-tracker>=0.11,<1` to every dependency list a deployed process installs from: the repo's
 main one, and each app's own list (a fal app often installs from its own). Don't regenerate a lock file the
-team doesn't regenerate; add the one line the way the file already lists packages.
+team doesn't regenerate; add the one line the way the file already lists packages. A repo that pins every
+package exactly (`==`) gets the latest version pinned the same way (`inference-tracker==0.11.0`); update its
+lock file only the way the team does (the same tool and command).
 
 ## The start-up line
 
@@ -23,6 +25,8 @@ inference_tracker.init("https://<key>@<host>", environment="prod", repo="<owner>
   came from.
 - `environment` from the app's own setting for it (an environment variable, a config value), not hard-coded
   when the same code runs in test and production.
+- A start-up line that already has a string: replace it with the one `connection` gives for this repo. It is
+  the same key; the address may differ (the server's newer address).
 - The key can only send records. In a private repo it's written in the code: no secret to set. In a public
   repo, leave the string out of the code (`inference_tracker.init(repo=...)`) and set
   `INFERENCE_TRACKER_DSN` where it deploys. Without a string nothing is sent and the app runs as before.
@@ -94,7 +98,8 @@ The move:
 
 **Before and after:** for each call recorded before, check it is still recorded after, with the same
 provider, model, usage and user: run each kind once against the real SDK with a fake network, on the old
-code and the new, and compare the records. Say in the pull request which kinds were compared. A call the
+code and the new, and compare the records. Only the kinds whose recording changes need it: going from
+0.9 or later, that's what the changelog lists as recorded differently, plus anything you rewired by hand. Say in the pull request which kinds were compared. A call the
 old setup recorded that the library can't: ask before the move (keep the old way for that call for now, or
 record it with the general call). Never drop one silently.
 
@@ -117,7 +122,9 @@ AI calls are recorded with inference-tracker (`app/tracker.py`). When you add on
 ## Things that went wrong before
 
 - A webhook recorded the result before checking "is this task already finished?", so a resent webhook wrote
-  a second finish. Record after that check, and after the webhook's own work.
+  a second finish. Record after that check, and after the webhook's own work. "Finished" means the app
+  already took a result for it (done, or past the step the result feeds). A task the app marked failed for
+  another reason (its own timeout) still records the result: the provider billed the run.
 - Code that stopped waiting for a provider (a timeout, a cancelled task) left it running and billing, and
   the record never finished. Cancelling the provider's request when the app gives up changes behaviour:
   suggest it in "Worth knowing", or make it in its own commit if the person agrees.

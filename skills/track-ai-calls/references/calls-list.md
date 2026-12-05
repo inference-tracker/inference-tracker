@@ -72,7 +72,7 @@ Exactly this shape; a field that doesn't apply is `null`:
   `no_library_yet` (on-device) or `no_library_for_language`.
 - `status`: `tracked`, `to_track`, `left_out` (on purpose, `note` says why) or `not_tracking` (dead, or
   another reason in `note`).
-- `questions`: every question asked, with the answer given (the person's words when they wrote their own).
+- `questions`: every question asked (`file` and `line` are `null` for a question about a whole repo), with the answer given (the person's words when they wrote their own).
   An answered question isn't asked again on the next run.
 
 ## calls.md

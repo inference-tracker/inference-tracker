@@ -30,10 +30,12 @@ Library pieces are those of `inference-tracker` 0.11. Check its README for the v
 - **Provider by address, not by package:** an OpenAI client with a `base_url` pointed at Vertex, Azure, a
   router or a local server is that provider. Say both.
 - **Library:** `init()`: responses, chat completions, images, embeddings, moderations, streams; the OpenAI
-  Agents SDK too; and plain HTTP (`httpx`, `requests`) to OpenAI's and Azure's addresses, Foundry's own model
+  Agents SDK too. Not yet: `videos.*` (Sora) and `audio.*`: record them with the general call (see "A call
+  nothing covers"), the start when the job is created and the finish when it's fetched; and plain HTTP (`httpx`, `requests`) to OpenAI's and Azure's addresses, Foundry's own model
   routes included (`/flux-2-pro`). A raw `client.post(...)` on an openai client is recorded only when the
   client is wrapped: `inference_tracker.openai.track(client)` (images routes on any client, any inference
-  route on Azure). `init()` alone leaves `client.post` alone.
+  route on Azure). `init()` alone leaves `client.post` alone. The plain-HTTP recording skips the openai package's own
+  requests, so a method it doesn't cover isn't caught that way either.
 - **`provider`:** `openai`, `azure.ai.openai`, or the provider at the address (`gcp.vertex_ai`).
 
 ### Anthropic
