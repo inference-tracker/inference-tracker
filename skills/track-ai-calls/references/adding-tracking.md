@@ -9,12 +9,12 @@ Add the library to every dependency list a deployed process installs from: the r
 app's own list (a fal app often installs from its own; in a monorepo, each deployed package's `package.json`).
 
 - Python: `inference-tracker>=0.11,<1`.
-- Node: `"@inference-tracker/node": "^0.1.0"`, with the repo's own package manager (`npm`, `pnpm`, `yarn`, as
+- Node: `"inference-tracker-node": "^0.1.0"`, with the repo's own package manager (`npm`, `pnpm`, `yarn`, as
   its lock file shows).
 
 Don't regenerate a lock file the team doesn't regenerate; add the one line the way the file already lists
 packages. A repo that pins every package exactly gets the latest version pinned the same way
-(`inference-tracker==0.11.0`, `"@inference-tracker/node": "0.1.0"`); update its lock file only the way the team
+(`inference-tracker==0.11.0`, `"inference-tracker-node": "0.1.0"`); update its lock file only the way the team
 does (the same tool and command).
 
 ## The start-up line
@@ -28,7 +28,7 @@ inference_tracker.init("https://<key>@<host>", environment="prod", repo="<owner>
 ```
 
 ```ts
-import * as inferenceTracker from '@inference-tracker/node';
+import * as inferenceTracker from 'inference-tracker-node';
 
 inferenceTracker.init('https://<key>@<host>', { environment: 'prod', repo: '<owner>/<name>' });
 ```

@@ -8,7 +8,7 @@ description: Brings one repo's AI-call tracking up to date with inference-tracke
 **What you add:** inference-tracker, in the repo's language:
 [Python](https://github.com/inference-tracker/inference-tracker) (`pip install inference-tracker`, imported as
 `inference_tracker`) or [Node](https://github.com/inference-tracker/inference-tracker-node)
-(`npm install @inference-tracker/node`, for JavaScript and TypeScript). Both send the same records to the same
+(`npm install inference-tracker-node`, for JavaScript and TypeScript). Both send the same records to the same
 place with the same connection string. Started once per process, it records
 every AI call the process makes: provider, model, usage, and who it was for. It never records prompts,
 images or outputs, never slows or breaks the app, and without its key sends nothing. Each call's cost
@@ -128,7 +128,7 @@ Read the merge branch as the remote has it, and write one line for each:
 
 | Check | How |
 |---|---|
-| The library | Python: `inference-tracker` in a dependency file (`pyproject.toml`, `requirements*.txt`, `setup.py`). Node: `@inference-tracker/node` in a `package.json`. Each deployable app's own list too. Note the version it allows. |
+| The library | Python: `inference-tracker` in a dependency file (`pyproject.toml`, `requirements*.txt`, `setup.py`). Node: `inference-tracker-node` in a `package.json`. Each deployable app's own list too. Note the version it allows. |
 | The start-up line | `init(` from the library in the code: in which process it runs, whether it names the repo (`repo=` in Python, `repo:` in Node), where the key comes from. In Node, whether it runs before the AI SDKs are imported. |
 | Who calls are for | `context(` from the library (or a decorator or helper in the app's tracker file) around the work that makes AI calls. |
 | Older ways | Clients wrapped one by one, an address or key read from `INFERENCE_TRACKER_URL` / `INFERENCE_TRACKER_KEY`, or the app's own module that sends records itself. See "Updating an older setup" in [references/adding-tracking.md](references/adding-tracking.md). |
@@ -200,7 +200,7 @@ git worktree add .inference-tracker/worktree -b inference-tracker/track origin/<
 Then follow [references/adding-tracking.md](references/adding-tracking.md). The change is small:
 
 - the library in each dependency list that a deployed process installs from: `inference-tracker>=0.11,<1` in
-  Python, `"@inference-tracker/node": "^0.1.0"` in Node;
+  Python, `"inference-tracker-node": "^0.1.0"` in Node;
 - one start-up line per process, naming the repo (in Node, before the AI SDKs are imported);
 - one `context` per place where work for a user starts (a request handler, a job, a webhook);
 - a hand-added piece only where the library can't attach on its own (the providers list says where);
