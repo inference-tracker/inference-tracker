@@ -86,7 +86,7 @@ await inferenceTracker.context({ userId, taskId }, () => work());
   and task.
 - Some calls belong to another project (support tickets beside the product, say): name it in `init` and in
   that work's context (`projects={"support": ...}` and `context(project="support")`; Node: `projects: {...}`
-  and `{ project: 'support' }`). Ask which calls, when the code doesn't say.
+  and `{ project: 'support' }`); Python needs 0.12 for this. Ask which calls, when the code doesn't say.
 
 **Where the code doesn't know the user, link the call to its parent instead.** The product finds the user
 by walking up: a webhook with a provider's result, a model the team hosts that is called by their own
