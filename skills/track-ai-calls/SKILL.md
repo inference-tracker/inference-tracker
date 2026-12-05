@@ -140,11 +140,9 @@ Then say where the repo stands, in one line, as one of:
   added since, a process that never starts the tracker, a call recorded by hand that this library version
   now records on its own (it would be counted twice).
 - **Tracked:** nothing missing that the code shows.
+- **Nothing to record:** every live call is left out on purpose or can't be recorded yet (on the device,
+  another language, a model the team hosts on its own GPUs). Say which ("all TypeScript") and list them.
 - **No AI calls.**
-
-A repo whose live calls are all left out on purpose or can't be recorded yet (on the device, another
-language, a model the team hosts on its own GPUs) is **Tracked**: nothing left to do. Say which in words
-("Tracked: nothing the library can record, all TypeScript") so it isn't read as covered, and list those calls.
 
 And separately: **a pull request is open** that adds or changes tracking (yes, with its link, or no).
 
@@ -166,6 +164,7 @@ Otherwise, by where the repo stands:
 | Not tracked | All of it: steps 4 to 8. |
 | Tracked, needs updating | Only what's behind. An older setup is brought to the latest library with every call recorded as before: "Updating an older setup" in the adding-tracking reference. A missing `repo=` alone is a one-line change. |
 | Tracked | Step 4 on what changed since the last list. Nothing new: say so, change nothing, and skip to step 8. |
+| Nothing to record | Say why, list the calls; step 8 saves it. No pull request. |
 | No AI calls | Say so; step 8 saves that. No pull request. |
 
 ### 4. Find the AI calls

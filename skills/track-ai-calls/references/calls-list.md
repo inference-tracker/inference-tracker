@@ -107,8 +107,8 @@ contents, no keys.
 
 - Two moments: `state` and `behind` are the merge branch as this run found it; `calls` and `names` are the
   code once this run's pull request is merged (with no pull request, the same as the branch).
-- `state`: where the merge branch stands, the same four as step 2: `not_tracked`, `needs_updating`,
-  `tracked` or `no_ai_calls`. A pull request waiting doesn't change it: that's `pull_request`.
+- `state`: where the merge branch stands, the same five as step 2: `not_tracked`, `needs_updating`,
+  `tracked`, `nothing_to_record` or `no_ai_calls`. A pull request waiting doesn't change it: that's `pull_request`.
 - `behind`: when `needs_updating`, each of `old_library`, `own_sending_code`, `no_repo_name`,
   `calls_without_user`, `new_calls`, `process_not_started`. Otherwise empty.
 - `pull_request`: the open one this run opened or found, or `null`.
