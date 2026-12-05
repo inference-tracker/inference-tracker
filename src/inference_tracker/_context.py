@@ -14,6 +14,11 @@ parent, the way the provider's bill knows it: the provider and its request id.
 The server finds the user and task of such a call by walking up its parents, so the app inside
 doesn't need to be told them.
 
+Some calls can go to another project, with that project's key (named in init(projects=...)):
+
+    with inference_tracker.context(project="support", task_id=ticket.id):
+        ...
+
 Two places in the code can call the same model (an agent that plans an edit, and prompt suggestions,
 both on one Gemini model). A name for the call tells their records apart, and gives cost per call:
 
@@ -45,6 +50,8 @@ class Context:
     parent_request_id: str | None = None
     # Which call in the app's code this is, e.g. "prompt-suggestions". Set where the call is made.
     call_name: str | None = None
+    # Which project the call is sent to: a name given to init(projects=...). None: the main one.
+    project: str | None = None
 
 
 _current: contextvars.ContextVar[Context] = contextvars.ContextVar("inference_tracker_context", default=Context())  # noqa: B039 (Context is frozen)
@@ -64,6 +71,7 @@ def context(
     parent_provider: Any = None,
     parent_request_id: Any = None,
     call_name: Any = None,
+    project: Any = None,
     flush: bool = False,
 ) -> Generator[Context, None, None]:
     """Values left out are kept from the outer context. flush=True sends what's waiting when the
@@ -76,6 +84,7 @@ def context(
         "parent_provider": parent_provider,
         "parent_request_id": parent_request_id,
         "call_name": call_name,
+        "project": project,
     }
     changes = {k: c for k, v in given.items() if v is not None and (c := _clean(v)) is not None}
     token = _current.set(replace(_current.get(), **changes))

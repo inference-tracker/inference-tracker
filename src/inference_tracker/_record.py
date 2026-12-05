@@ -70,6 +70,8 @@ class Record:
     # Which of the app's functions made the call, nearest first (see _code). Not on a "finish" record: its
     # "start" has it. How the product tells calls apart; their names are given there.
     code: list[str] | None = None
+    # Which project's key sends it (a name from init(projects=...), None for the main one). Never on the wire.
+    project: str | None = None
     id: str = field(default_factory=lambda: uuid.uuid4().hex)  # lets the server drop duplicates
     recorded_at: float = field(default_factory=time.time)
 
@@ -81,6 +83,7 @@ class Record:
         fields.setdefault("parent_provider", ctx.parent_provider)
         fields.setdefault("parent_request_id", ctx.parent_request_id)
         fields.setdefault("call_name", ctx.call_name)
+        fields.setdefault("project", ctx.project)
         if "code" not in fields and fields.get("phase", "call") != "finish":
             fields["code"] = _code.functions() or None
         return cls(provider=provider, model=model, **fields)

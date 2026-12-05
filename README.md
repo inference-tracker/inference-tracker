@@ -86,6 +86,21 @@ product. A name already set with `context(call_name="prompt-suggestions")` keeps
 
 A result read later, somewhere else, keeps the name its call was made with.
 
+## Two projects in one app
+
+Some calls can go to another project, with that project's key:
+
+```python
+inference_tracker.init(DSN, projects={"support": SUPPORT_DSN})
+
+with inference_tracker.context(project="support", task_id=ticket.id):
+    ...
+```
+
+`INFERENCE_TRACKER_DSN_SUPPORT` (the name in capitals, other characters as `_`) replaces the string passed for
+that project. A call in a project without a string is not sent at all, never with another project's key; the
+log says so once. A finish goes where its start went.
+
 ## Wrapping clients yourself
 
 `init()` already tracks the clients below. The `track()` wrappers in each section stay for code written

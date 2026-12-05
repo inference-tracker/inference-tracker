@@ -147,6 +147,7 @@ class _Call:
                 units=dict(self.units),
                 user_id=start.user_id,
                 task_id=start.task_id,
+                project=start.project,
                 parent_provider=start.parent_provider,
                 parent_request_id=start.parent_request_id,
                 call_name=start.call_name,

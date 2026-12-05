@@ -277,6 +277,8 @@ def _left(deadline: float) -> float:
 # --- the process-wide client ---------------------------------------------------------------
 
 _client: Client | None = None
+# Other projects this process sends to, by the name init(projects=...) gave them: a client each, with its own key.
+_projects: dict[str, Client] = {}
 _NOT_YET = object()
 _settings: Any = _NOT_YET  # what the last init() was given: a client's values, or None for "nothing to send to"
 _client_lock = threading.Lock()
@@ -289,6 +291,30 @@ _before_flush: list[Callable[[float], None]] = []
 # key in it. Set in this variable, it wins over what the code passes.
 DSN_ENV = "INFERENCE_TRACKER_DSN"
 DEFAULT_PATH = "/api/ingest"
+_unrouted: set[str] = set()  # projects without a string, said once each
+
+
+def project_env(name: str) -> str:
+    """The variable that replaces a project's string: INFERENCE_TRACKER_DSN_SUPPORT for "support"."""
+    return DSN_ENV + "_" + re.sub(r"[^A-Z0-9]", "_", name.upper())
+
+
+def _project_dsns(projects: Any) -> dict[str, tuple[str, str]]:
+    found: dict[str, tuple[str, str]] = {}
+    for name, value in dict(projects or {}).items():
+        name = str(name).strip()
+        if not name:
+            continue
+        env = os.environ.get(project_env(name))
+        dsn = parse_dsn(env) if env else None
+        if env and dsn is None:
+            logger.warning("inference_tracker: %s isn't a https://<key>@<host> string; ignored", project_env(name))
+        dsn = dsn or parse_dsn(value)
+        if dsn is None:
+            logger.warning("inference_tracker: project %r has no https://<key>@<host> string (or %s); its calls won't be sent", name, project_env(name))
+            continue
+        found[name] = dsn
+    return found
 
 
 def parse_dsn(dsn: Any) -> tuple[str, str] | None:
@@ -333,9 +359,19 @@ def init(
 
     Safe to call from several threads at once, and cheap to call again: with the same values it returns the
     client already running, so an app can call it at the start of every request instead of keeping a flag of
-    its own. Other values replace the client (the old one sends what it has, without holding up the others)."""
-    global _client, _settings
+    its own. Other values replace the client (the old one sends what it has, without holding up the others).
+
+    projects names other projects this process sends some calls to, each with its own string:
+
+        inference_tracker.init(DSN, projects={"support": SUPPORT_DSN})
+        with inference_tracker.context(project="support"):
+            ...  # sent with the support project's key
+
+    INFERENCE_TRACKER_DSN_SUPPORT (the name in capitals, other characters as _) wins over the string passed for
+    it. A call in a project without a string is not sent at all, never with another project's key."""
+    global _client, _settings, _projects
     attach = options.pop("attach", True)
+    project_dsns = _project_dsns(options.pop("projects", None))
     env_dsn = os.environ.get(DSN_ENV)
     dsn = parse_dsn(env_dsn) if env_dsn else None
     if env_dsn and dsn is None:
@@ -353,23 +389,28 @@ def init(
     repo = clean_repo(given)
     if given and repo is None:
         logger.warning("inference_tracker: repo %r isn't an owner/name; ignored", given)
-    settings = (url, key, app, environment, repo, options) if url and key and (app or dsn is not None) else None
+    main = (url, key, app, environment, repo, options) if url and key and (app or dsn is not None) else None
+    settings = (main, sorted(project_dsns.items()), environment, repo, options) if main or project_dsns else None
     with _client_lock:
-        if settings == _settings and (settings is None or _client is not None):
+        if settings == _settings and (settings is None or _client is not None or _projects):
             return _client  # the same values again: nothing to do (and, without values, said once already)
-        old = _client
+        old = [c for c in (_client, *_projects.values()) if c is not None]
         try:
-            _client = Client(url, key, app or "", environment, repo=repo, **options) if settings is not None else None  # type: ignore[arg-type]
+            _client = Client(url, key, app or "", environment, repo=repo, **options) if main is not None else None  # type: ignore[arg-type]
+            _projects = {name: Client(u, k, "", environment, repo=repo, **options) for name, (u, k) in project_dsns.items()}
         except Exception:
             logger.exception("inference_tracker: could not start; records won't be sent")
-            _client = None
-        _settings = settings if _client is not None else None
+            _client, _projects = None, {}
+        _settings = settings if _client is not None or _projects else None
         new = _client
+        started = _client is not None or bool(_projects)
     if settings is None:
         logger.warning("inference_tracker: no address and key set; records won't be sent")
-    if old is not None:
-        old.shutdown()  # outside the lock: calls that come meanwhile already see the new client
-    if new is not None and attach:
+    elif main is None:
+        logger.warning("inference_tracker: no string for the main project: only calls in a named project are sent")
+    for c in old:
+        c.shutdown()  # outside the lock: calls that come meanwhile already see the new clients
+    if started and attach:
         from . import _attach
 
         _attach.attach()
@@ -378,33 +419,50 @@ def init(
 
 def active() -> bool:
     """Whether records are being kept: the wrappers do nothing (read no answer, parse no body) when not."""
-    return _client is not None
+    return _client is not None or bool(_projects)
 
 
 def record(r: Record) -> None:
-    client = _client
+    """Queues a record with its project's client. One in a project without a string is dropped (said once)."""
+    client = _projects.get(r.project) if r.project else _client
     if client is not None:
         client.record(r)
+    elif r.project and active() and r.project not in _unrouted:
+        _unrouted.add(r.project)
+        logger.warning("inference_tracker: no string for project %r; its calls aren't sent", r.project)
+
+
+def _clients() -> list[Client]:
+    return [c for c in (_client, *_projects.values()) if c is not None]
 
 
 def flush(timeout: float | None = None) -> bool:
     """Sends what's waiting, briefly: see Client.flush. `timeout` defaults to init's flush_timeout (1 second)."""
-    client = _client
-    if client is None:
+    clients = _clients()
+    if not clients:
         return True
-    timeout = client.flush_timeout if timeout is None else timeout
-    if not client.paused():
+    timeout = clients[0].flush_timeout if timeout is None else timeout
+    if not all(c.paused() for c in clients):
         started = time.monotonic()
         _wait_for_late_records(started + timeout / 2)  # half of the time at most, the rest is for sending
         timeout = max(timeout / 2, timeout - (time.monotonic() - started))
-    return client.flush(timeout)
+    if len(clients) == 1:
+        return clients[0].flush(timeout)
+    done: list[bool] = []
+    threads = [threading.Thread(target=lambda c=c: done.append(c.flush(timeout)), daemon=True) for c in clients]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout + 1)
+    return len(done) == len(clients) and all(done)
 
 
 def shutdown(timeout: float = 5.0) -> None:
-    client = _client
-    if client is not None:
+    clients = _clients()
+    if clients:
         _wait_for_late_records(time.monotonic() + timeout)
-        client.shutdown(timeout)
+        for c in clients:
+            c.shutdown(timeout)
 
 
 def _wait_for_late_records(deadline: float) -> None:
