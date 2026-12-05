@@ -48,6 +48,8 @@ inferenceTracker.init('https://<key>@<host>', { environment: 'prod', repo: '<own
 - The key can only send records. In a private repo it's written in the code: no secret to set. In a public
   repo, leave the string out of the code (`inference_tracker.init(repo=...)`) and set
   `INFERENCE_TRACKER_DSN` where it deploys. Without a string nothing is sent and the app runs as before.
+- A string kept in a secret store that loads after start-up: call `init()` again once it's loaded (it's cheap,
+  and the first call sends nothing without a string).
 - **Serverless functions that freeze between requests** (Cloud Functions, Lambda, Vercel functions, Cloud Run
   by default): `init(..., background=False)` and `flush=True` on the outermost context (Node:
   `{ background: false }` and `context({ ..., flush: true }, fn)`), so records go out before the function ends.
@@ -70,7 +72,9 @@ with inference_tracker.context(user_id=user_id, task_id=task_id):
 await inferenceTracker.context({ userId, taskId }, () => work());
 ```
 
-- The app's own stable user id (the one its analytics and payments use). Never an email.
+- The app's own stable user id (the one its analytics and payments use). Never an email. When the app keeps
+  several (a sign-in uid, a database id, a chat member id), use the one its own user records are keyed by,
+  the same one everywhere; look it up from the others where needed.
 - When many handlers wrap their whole body the same way, write it once: a small decorator in the app's
   tracker file that gets `(user_id, task_id)` from the arguments. If finding them fails, log it and run the
   function anyway: tracking never changes what the app does.
@@ -83,7 +87,8 @@ await inferenceTracker.context({ userId, taskId }, () => work());
   `ThreadPoolExecutor` drops it: open a `context` inside each worker, with the same task and user. In Node the
   context follows every `await` and callback started inside the block; work picked up later by a loop or a
   queue that started outside it (a poller, a job queue's worker) opens its own `context` with the job's user
-  and task.
+  and task. Wrap the call that starts the work, not an async generator or stream built around it: a stream
+  read later is read outside the block.
 - Some calls belong to another project (support tickets beside the product, say): name it in `init` and in
   that work's context (`projects={"support": ...}` and `context(project="support")`; Node: `projects: {...}`
   and `{ project: 'support' }`); Python needs 0.12 for this. Ask which calls, when the code doesn't say.

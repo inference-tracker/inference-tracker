@@ -116,8 +116,8 @@ Copy this list and tick it as you go:
   your current branch." When the signals disagree (the default branch says one thing, merged pull requests
   another), ask.
 - No remote, or no access to it: work on the local default branch and say so at the end.
-- An archived repo (`gh repo view <owner/name> --json isArchived`) takes no pull request: leave it out, say
-  so in one line, and don't work on it.
+- An archived repo (`gh repo view <owner/name> --json isArchived`), or one GitHub no longer has, takes no pull
+  request: leave it out, say so in one line, and don't work on it.
 - The library is Python and Node; other languages can't be recorded yet. When a repo's calls, or a folder's
   biggest spend, are in another language (Go, Ruby, Java, code on a phone), say so in one line now, before the
   rest of the work: that spend can't be recorded yet. A repo with both does each part in its own language.
