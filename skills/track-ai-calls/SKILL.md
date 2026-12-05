@@ -236,7 +236,7 @@ Only go on when these pass, or when you can say exactly why one can't run.
 
 Commit in small steps with plain messages. Then ask: "Open a pull request into `<merge branch>`?" with
 "Open it (recommended)", "Leave the branch, I'll look first". On yes, push the branch and open it with
-`gh pr create`, ready for review, not a draft. If the push is refused, read why, fix it the way that changes least
+`gh pr create`, ready for review, not a draft. If the push is refused, read why (a private email in the commits: commit again with the person's GitHub no-reply address), fix it the way that changes least
 (and say what you changed), or ask. If your own agent's permissions refuse the push (not the remote), don't
 retry: save the pull request's text to `.inference-tracker/pr.md` and end with the exact push and `gh pr create`
 commands, so the person can run them as they are.
