@@ -13,11 +13,13 @@ state's `notes` so this list gets fixed.
 Each provider has:
 - **Find:** packages and methods (in every language), addresses, and key names that give its calls away.
   Starting points, not limits.
-- **Library:** `init()` (recorded on its own once `init()` has run: don't wrap the client), the pieces
-  added by hand, or **not yet** (see "A call nothing covers").
+- **Library:** per language, Python and Node: `init()` (recorded on its own once `init()` has run: don't
+  wrap the client), the pieces added by hand, or **not yet** (see "A call nothing covers").
 - **`provider`:** the name used in `calls.json` and in records.
 
-Library pieces are those of `inference-tracker` 0.11. Check its README for the version you install.
+Library pieces are those of `inference-tracker` 0.11 (Python) and `@inference-tracker/node` 0.1 (Node). Check
+the README of the version you install. The Node library watches HTTP requests, so it records a provider
+whichever package sends them (its SDK, the Vercel AI SDK, plain `fetch`).
 
 ## The providers, most used first
 
@@ -29,7 +31,10 @@ Library pieces are those of `inference-tracker` 0.11. Check its README for the v
   `OPENAI_*`, `AZURE_OPENAI_*`.
 - **Provider by address, not by package:** an OpenAI client with a `base_url` pointed at Vertex, Azure, a
   router or a local server is that provider. Say both.
-- **Library:** `init()`: responses, chat completions, images, embeddings, moderations, streams; the OpenAI
+- **Library (Node):** `init()`: responses, chat completions, images, embeddings, moderations, streams, from
+  `openai` 4 and later (Azure included) or any other package or plain `fetch` to these addresses. Not yet:
+  `videos.*` and `audio.*`.
+- **Library (Python):** `init()`: responses, chat completions, images, embeddings, moderations, streams; the OpenAI
   Agents SDK too. Not yet: `videos.*` (Sora) and `audio.*`: record them with the general call (see "A call
   nothing covers"), the start when the job is created and the finish when it's fetched; and plain HTTP (`httpx`, `requests`) to OpenAI's and Azure's addresses, Foundry's own model
   routes included (`/flux-2-pro`). A raw `client.post(...)` on an openai client is recorded only when the
@@ -41,15 +46,21 @@ Library pieces are those of `inference-tracker` 0.11. Check its README for the v
 ### Anthropic
 - **Find:** `anthropic` (`Anthropic(`, `AsyncAnthropic(`, `messages.create`, `messages.stream`,
   `AnthropicBedrock`, `AnthropicVertex`), `@anthropic-ai/sdk`; `api.anthropic.com`; `ANTHROPIC_API_KEY`.
-- **Library:** through LiteLLM only. The `anthropic` package called directly: not yet.
-- **`provider`:** `anthropic` (or `aws.bedrock`, `gcp.vertex_ai` when called through those).
+- **Library (Node):** `init()`: messages, streamed or not, on Anthropic's API, Bedrock, Vertex and Azure
+  Foundry (`@anthropic-ai/sdk`, `@anthropic-ai/bedrock-sdk`, `@anthropic-ai/vertex-sdk`,
+  `@anthropic-ai/foundry-sdk`, or `fetch`). Cache reads and writes are kept apart.
+- **Library (Python):** through LiteLLM only. The `anthropic` package called directly: not yet.
+- **`provider`:** `anthropic` (or `aws.bedrock`, `gcp.vertex_ai` when called through those, `azure.ai.openai`
+  on Foundry).
 
 ### Google (Gemini and Vertex AI)
 - **Find:** `google.genai` (`generate_content`, `generate_images`, `generate_videos`, `operations.get`,
   `embed_content`), `google.generativeai`, `vertexai`, `@google/genai`; `generativelanguage.googleapis.com`,
   `aiplatform.googleapis.com`; `GOOGLE_API_KEY`, `GEMINI_API_KEY`, service-account files. Also Cloud
   Vision, Speech, Translate.
-- **Library:** `init()` for `google-genai`: generate_content, images, Veo (start and finish), embed_content.
+- **Library (Node):** `init()` for `@google/genai` (and `fetch` to these addresses): generateContent and its
+  streams, embeddings, Imagen, Veo (start and finish).
+- **Library (Python):** `init()` for `google-genai`: generate_content, images, Veo (start and finish), embed_content.
   `vertexai` embeddings: `inference_tracker.google.track(TextEmbeddingModel.from_pretrained(...))`. The
   older `google.generativeai` and the other Cloud AI APIs: not yet.
 - **`provider`:** `gcp.gemini` (Gemini API), `gcp.vertex_ai` (Vertex).
@@ -58,7 +69,9 @@ Library pieces are those of `inference-tracker` 0.11. Check its README for the v
 - **Find:** `boto3` with `bedrock-runtime` (`invoke_model`, `converse`, and their stream versions),
   `@aws-sdk/client-bedrock-runtime`; `bedrock-runtime.` addresses. AWS's other AI services: Rekognition,
   Textract, Comprehend, Polly, Transcribe, SageMaker endpoints (`invoke_endpoint`).
-- **Library:** through LiteLLM only. `boto3` called directly: not yet.
+- **Library (Node):** `init()`: Bedrock InvokeModel and Converse, and their streams, from
+  `@aws-sdk/client-bedrock-runtime` or anything else that calls them. AWS's other services: not yet.
+- **Library (Python):** through LiteLLM only. `boto3` called directly: not yet.
 - **`provider`:** `aws.bedrock`, else `aws.<service>`.
 
 ### Mistral, Cohere, Groq, Together, Fireworks, DeepSeek, xAI, Perplexity
@@ -66,7 +79,8 @@ Library pieces are those of `inference-tracker` 0.11. Check its README for the v
   client whose `base_url` is theirs (`api.mistral.ai`, `api.cohere.com`, `api.groq.com`,
   `api.together.xyz`, `api.fireworks.ai`, `api.deepseek.com`, `api.x.ai`, `api.perplexity.ai`). Keys
   named after them.
-- **Library:** through an OpenAI client pointed at them, or through LiteLLM. Their own packages: not yet.
+- **Library:** through an OpenAI client pointed at them, or through LiteLLM (Python). Their own packages: not
+  yet.
 - **`provider`:** their name, lowercase (`mistral`, `groq`).
 
 ### Speech and audio: ElevenLabs, Deepgram, AssemblyAI
@@ -88,8 +102,15 @@ and address it's given, and record that provider.
   responses, streams, for every provider it routes to (Anthropic and Bedrock included).
 - **The OpenAI Agents SDK** (`Runner.run`, `OpenAIChatCompletionsModel`, `LitellmModel`,
   `set_default_openai_client`). **Library:** `init()`, through the client underneath.
-- **LangChain, LlamaIndex, Pydantic AI, the Vercel AI SDK (`ai`), DSPy:** recorded when the client
-  underneath is one the library covers. Check which client each model object makes.
+- **The Vercel AI SDK** (`ai`, `@ai-sdk/*`). **Library (Node):** `init()`, through the provider package
+  underneath (`@ai-sdk/openai`, `azure`, `anthropic`, `google-vertex`, `amazon-bedrock`, `fal`...). Model strings
+  without a provider package go to the Vercel AI Gateway: not yet.
+- **The Claude Agent SDK** (`@anthropic-ai/claude-agent-sdk`, `claude_agent_sdk`): runs Claude Code in a child
+  process, where no hook sees its calls. **Library (Node):** wrap its `query` once:
+  `const query = inferenceTracker.claudeAgent.track(sdkQuery)`, with `includePartialMessages: true` for one
+  record per model call. **Library (Python):** not yet.
+- **LangChain, LlamaIndex, Pydantic AI, DSPy, Mastra:** recorded when the client underneath is one the library
+  covers. Check which client each model object makes.
 - **Routers and gateways:** OpenRouter (`openrouter.ai`), the Vercel AI Gateway, Cloudflare AI Gateway,
   Portkey, Helicone. A router is a provider of its own (it bills you), even though a model behind it
   answers. **Library:** through the OpenAI client pointed at it; record the router as `provider`, the
@@ -110,7 +131,10 @@ with `kind: machine` and `tracked: no_library_yet`, without asking; its calls ca
   clients, request handles built by hand, `fal.App` (the team's own apps), `@fal-ai/client`. Endpoint ids
   don't all start with `fal-ai/` (`workflows/...`, `xai/...`). Addresses `fal.run`, `queue.fal.run`;
   `api.fal.ai` is fal's admin API, not inference. Keys `FAL_KEY`, `FAL_*`.
-- **Library:** `init()` for `fal_client` and for fal over `httpx` / `requests`: submits, their results,
+- **Library (Node):** `init()` for `@fal-ai/client` and for `fetch` to fal: submits, `subscribe`, their
+  results, cancels, `fal.run` calls. By hand: results sent to a webhook, `inferenceTracker.fal.webhook(body)`
+  in the handler; workflows, the header `inferenceTracker.fal.WORKFLOW_ENVELOPE_HEADER: 'true'`.
+- **Library (Python):** `init()` for `fal_client` and for fal over `httpx` / `requests`: submits, their results,
   `fal.run` calls. By hand:
   - results sent to a webhook: `inference_tracker.fal.webhook(body)` in the handler;
   - the team's own fal apps: wrap the endpoint in `with inference_tracker.fal.inside(self):`;
@@ -137,8 +161,15 @@ with `kind: machine` and `tracked: no_library_yet`, without asking; its calls ca
 
 ### eachlabs, Pruna
 - **Find:** eachlabs and Pruna addresses over `httpx` / `requests`.
-- **Library:** `init()`: predictions and calls, start and finish.
+- **Library (Python):** `init()`: predictions and calls, start and finish. **Node:** not yet.
 - **`provider`:** `eachlabs`, `pruna`.
+
+### Higgsfield, TypeSafe
+- **Find:** `api.higgsfield.ai` (a submit to `/<model>`, then `/requests/<id>/status`); `@typesafe-ai/sdk`,
+  `api.typesafe.ai`.
+- **Library (Node):** `init()`: Higgsfield's submit and the status that ends it (start and finish, with the
+  settings sent: Higgsfield reports no usage); TypeSafe's `systemOne`, with its tokens. **Python:** not yet.
+- **`provider`:** `higgsfield`, `typesafe`.
 
 ## AI inside other services
 
@@ -155,7 +186,7 @@ Lite, ONNX Runtime, MediaPipe, llama.cpp, WebLLM. No bill, but they're AI calls:
 
 Another package, raw HTTP to a provider not listed, or another language. Ask:
 
-- **Record it with the library's general call (recommended, Python):** around the call, after it returns,
+- **Record it with the library's general call (recommended):** around the call, after it returns,
   with the usage the response gives. It's recorded with the user from the context like every other call:
 
   ```python
@@ -165,9 +196,15 @@ Another package, raw HTTP to a provider not listed, or another language. Ask:
   ))
   ```
 
+  ```ts
+  inferenceTracker.record({ provider: '<provider>', model: '<model>', requestId: resp.id, status: 'ok',
+    units: { input_tokens: ..., output_tokens: ... } });
+  ```
+
   Say in the pull request that this call is recorded by hand until the library covers it, and list the
   provider in the state's `notes`.
 - **Leave it untracked for now.**
 
-Another language (JavaScript, Go...): the library is Python only for now. List the calls with
-`tracked: no_library_for_language`; nothing to add.
+Another language (Go, Ruby, Java...): the library is Python and Node for now. List the calls with
+`tracked: no_library_for_language`; nothing to add. Code in the browser or on the Edge runtime counts as
+another language here: Node's library runs on a server.
