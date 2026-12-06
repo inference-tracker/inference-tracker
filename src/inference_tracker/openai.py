@@ -675,7 +675,8 @@ def _as_vertex(units: dict[str, float], total: Any, call: _Call) -> dict[str, fl
 #
 # Requests the openai package sends (its X-Stainless-Lang header says so) are left to the wrapper, and those
 # LiteLLM sends are left to LiteLLM's callback: each call is recorded once. So are files, uploads, batches,
-# fine-tuning, vector stores and other requests that aren't an inference call. A streamed request
+# fine-tuning, vector stores, the Agents SDK's trace uploads (/v1/traces/ingest) and other requests that aren't an
+# inference call. A streamed request
 # ("stream": true) is recorded without usage: its answer is never read here, so the app gets the stream as it
 # comes.
 
@@ -685,7 +686,7 @@ AZURE_HOSTS = (".openai.azure.com", ".services.ai.azure.com", ".cognitiveservice
 _NOT_CALLS = frozenset(
     {
         "files", "uploads", "batches", "fine_tuning", "vector_stores", "containers", "assistants", "threads",
-        "organization", "projects", "evals", "conversations", "chatkit", "models", "realtime",
+        "organization", "projects", "evals", "conversations", "chatkit", "models", "realtime", "traces",
     }
 )  # fmt: skip
 # The wrapper's path for each endpoint whose usage is read its own way; any other reads like responses.

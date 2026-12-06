@@ -258,8 +258,9 @@ def test_a_plain_http_call_over_requests_is_recorded(sent):
 
 
 def test_requests_to_openai_that_are_not_calls_pass_unseen(sent):
-    http, _ = openai_over_http({}, {}, {})
+    http, _ = openai_over_http({}, {}, {}, {})
     http.post("https://api.openai.com/v1/files", files={"file": ("a.jsonl", b"{}")})
+    http.post("https://api.openai.com/v1/traces/ingest", json={"data": []})  # the Agents SDK's trace upload
     http.post("https://api.openai.com/v1/responses/resp_1/cancel")
     http.get("https://api.openai.com/v1/models")
     assert sent == []
