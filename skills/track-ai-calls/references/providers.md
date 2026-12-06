@@ -35,9 +35,9 @@ whichever package sends them (its SDK, the Vercel AI SDK, plain `fetch`).
   `openai` 4 and later (Azure included) or any other package or plain `fetch` to these addresses. Not yet:
   `videos.*` and `audio.*`.
 - **Library (Python):** `init()`: responses, chat completions, images, embeddings, moderations, streams; the OpenAI
-  Agents SDK too. Not yet: `videos.*` (Sora) and `audio.*`: record them with the general call (see "A call
-  nothing covers"), the start when the job is created and the finish when it's fetched; and plain HTTP (`httpx`, `requests`) to OpenAI's and Azure's addresses, Foundry's own model
-  routes included (`/flux-2-pro`). A raw `client.post(...)` on an openai client is recorded only when the
+  Agents SDK too; and plain HTTP (`httpx`, `requests`) to OpenAI's and Azure's addresses, Foundry's own model
+  routes included (`/flux-2-pro`). Not yet: `videos.*` (Sora) and `audio.*`: record them with the general call
+  (see "A call nothing covers"), the start when the job is created and the finish when it's fetched. A raw `client.post(...)` on an openai client is recorded only when the
   client is wrapped: `inference_tracker.openai.track(client)` (images routes on any client, any inference
   route on Azure). `init()` alone leaves `client.post` alone. The plain-HTTP recording skips the openai package's own
   requests, so a method it doesn't cover isn't caught that way either.
@@ -124,7 +124,9 @@ For each: its name, the hardware, the minimum and maximum machines, what calls i
 others (rows "inside another call").
 
 Only fal and Modal have their own section below. A model on RunPod, Kubernetes (GKE) or bare VMs: list it
-with `kind: machine` and `tracked: no_library_yet`, without asking; its calls can't be recorded yet.
+with `kind: machine` and `tracked: no_library_yet`, without asking: its machine time can't be recorded yet.
+The AI calls its own code makes (a Python worker calling OpenAI, say) are recorded like any other: start the
+library in the worker.
 
 ### fal
 - **Find:** `fal_client` (clients, and module-level `submit` / `run` / `stream`), subclasses of its

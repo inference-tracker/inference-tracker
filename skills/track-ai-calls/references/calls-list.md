@@ -57,6 +57,7 @@ Exactly this shape; a field that doesn't apply is `null`:
 
 - `line` and `code`: the line number and that line's text, copied from the file as you write the row (a
   call over several lines: the line it starts on).
+- `name`: lowercase letters, digits and dashes, at most 63 characters (`report` refuses others): `workflow-toolbox`, not `workflow_toolbox`.
 - `provider`: the name the providers list gives, else the provider's own name, lowercase.
 - `models`: every model this line can send to, by the name the provider gets (`gpt-5-mini`, `fal-ai/flux/dev`).
   When the model is read from config or a database at runtime, list the ones it can be, if the repo shows
