@@ -62,7 +62,7 @@ from urllib.parse import urlparse
 
 from . import _client
 from ._proxy import Path, Proxy, get, number, put
-from ._record import Record, cancelled, code, error_name
+from ._record import Record, cancelled, code, error_message, error_name
 
 logger = logging.getLogger("inference_tracker")
 
@@ -339,6 +339,7 @@ class _Stream:
         self.answer: dict[str, Any] = {}
         self.images = 0
         self.error_type: str | None = None
+        self.error_message: str | None = None
         self.done = False
 
     def see(self, item: Any) -> None:
@@ -360,8 +361,10 @@ class _Stream:
                 self.images += 1
             elif kind == "response.failed":
                 self.error_type = code(get(response, "error", "code")) or "failed"
+                self.error_message = error_message(get(response, "error", "message"))
             elif kind == "error":
                 self.error_type = code(get(item, "code")) or "error"
+                self.error_message = error_message(get(item, "message"))
             if kind in ("response.completed", "response.incomplete", "response.failed", "error"):
                 self.finish(None)
         except Exception:
@@ -378,7 +381,7 @@ class _Stream:
             pass
         if self.path[0] == "images":
             self.answer["data"] = [None] * self.images
-        _end(self.call, self.path, self.answer, error, self.error_type)
+        _end(self.call, self.path, self.answer, error, self.error_type, self.error_message)
 
     def read(self, source: Any) -> Any:
         try:
@@ -561,9 +564,15 @@ def _has_media(value: Any, depth: int = 0) -> bool:
 
 
 def _end(
-    call: _Call | None, path: Path, response: Any, error: BaseException | None, error_type: str | None = None
+    call: _Call | None,
+    path: Path,
+    response: Any,
+    error: BaseException | None,
+    error_type: str | None = None,
+    message: str | None = None,
 ) -> None:
-    """Records the call. error_type without an error: the provider said the call failed (a failed stream)."""
+    """Records the call. error_type (and its message) without an error: the provider said the call failed (a
+    failed stream)."""
     if call is None:
         return
     record = call.record
@@ -574,10 +583,12 @@ def _end(
         if error is not None:
             record.status = "cancelled" if cancelled(error) else "error"
             record.error_type = code(getattr(error, "code", None)) or error_name(error)
+            record.error_message = None if cancelled(error) else error_message(error)
             record.request_id = getattr(error, "request_id", None) or get(response, "id") or None
         else:
             record.status = "error" if error_type else "ok"
             record.error_type = error_type
+            record.error_message = message if error_type else None
             record.request_id = get(response, "id") or getattr(response, "_request_id", None)
         if response is not None:
             answered = get(response, "model")
@@ -740,13 +751,16 @@ class _HttpWatcher:
         call.clock = ex.clock
         call.record.started_at = ex.started_at
         answer = ex.body if isinstance(ex.body, dict) else {}
-        error_type = None
+        error_type = message = None
         if not ex.ok:
             error_type = code(get(answer, "error", "code")) or code(get(answer, "error", "type")) or f"http_{ex.status}"
+            from . import _http
+
+            message = _http.error_message(ex)
             answer = {}
         if not get(answer, "id"):
             answer = {**answer, "id": ex.headers.get("x-request-id") or ex.headers.get("apim-request-id")}
-        _end(call, path or _by_shape(answer), answer, None, error_type)
+        _end(call, path or _by_shape(answer), answer, None, error_type, message)
 
     def failed(self, ex: Any) -> None:
         path = self._path(ex)

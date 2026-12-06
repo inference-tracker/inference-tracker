@@ -356,6 +356,19 @@ def test_responses_stream_that_fails_is_an_error_with_the_usage(records):
     list(track(client(server)).responses.create(model="gpt-5.4-mini", input="x", stream=True))
     (r,) = records
     assert (r.status, r.error_type, r.units["input_tokens"]) == ("error", "server_error", 700)
+    assert r.error_message == "the message quotes the prompt"
+
+
+def test_a_refused_call_carries_openais_message_not_the_sdks(records):
+    def refuse(request):
+        error = {"message": "Invalid value for 'size'.", "type": "invalid_request_error", "code": "invalid_value"}
+        return httpx.Response(400, headers={"x-request-id": "req_400"}, json={"error": error})
+
+    with pytest.raises(openai.BadRequestError):
+        track(client(refuse)).images.generate(model="gpt-image-2", prompt="x", size="9x9")
+    (r,) = records
+    assert (r.status, r.error_type, r.request_id) == ("error", "invalid_value", "req_400")
+    assert r.to_wire()["error.message"] == "Invalid value for 'size'."  # not "Error code: 400 - {...}"
 
 
 def test_stream_closed_early_is_still_recorded(records):

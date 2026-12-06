@@ -237,6 +237,7 @@ def test_a_refused_plain_http_call_is_recorded_with_openai_s_code(sent):
     http, _ = openai_over_http({"error": {"code": "rate_limit_exceeded", "message": "slow down"}}, status=429)
     decide(http)
     assert [(r.status, r.error_type, r.request_id) for r in sent] == [("error", "rate_limit_exceeded", "req_1")]
+    assert sent[0].error_message == "slow down"
 
 
 def test_a_plain_http_call_over_requests_is_recorded(sent):
