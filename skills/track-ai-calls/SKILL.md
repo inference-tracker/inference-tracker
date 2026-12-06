@@ -11,7 +11,7 @@ description: Brings one repo's AI-call tracking up to date with inference-tracke
 (`npm install inference-tracker-node`, for JavaScript and TypeScript). Both send the same records to the same
 place with the same connection string. Started once per process, it records
 every AI call the process makes: provider, model, usage, and who it was for. It never records prompts,
-images or outputs, never slows or breaks the app, and without its key sends nothing. Each call's cost
+images or outputs (a failed call keeps its error message, cut to 500 characters), never slows or breaks the app, and without its key sends nothing. Each call's cost
 comes from the provider's bill later, never from a price list. Read its README before changing code.
 
 **The goal:** every AI call this repo makes is recorded with who it was for (the user, the task).

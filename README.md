@@ -5,7 +5,8 @@ Per-user inference cost for AI apps.
 A small Python library that records each inference call (each call to an AI model) where the app
 makes it: who it was for, which provider and model, the provider's request id, and how long it
 took. The provider's bill says how much was spent; the record says who it was for. Prompts, images
-and other user content are never recorded.
+and outputs are never recorded. A failed call keeps its error message, which may quote what the
+provider said.
 
 Early work in progress. Python 3.10 or newer, no other packages needed.
 
@@ -149,8 +150,8 @@ handle = await client.submit(
 inference_tracker.fal.webhook(request_json)  # the run's finish, and one record per step
 ```
 
-When a run fails, the step that failed is recorded with fal's error code. A step that fell back to
-another model also gets a record for the model that failed.
+When a run fails, the step that failed is recorded with fal's error code and message. A step that fell
+back to another model also gets a record for the model that failed, with fal's reason.
 
 ### Our own fal apps
 
@@ -302,9 +303,9 @@ One record per call. A call whose result arrives somewhere else (a queued call, 
 a "start" when it is sent and a "finish" when the result comes back, both with the provider's
 request id.
 
-Each record has: provider, model, the provider's request id, status and error type (the error's
-class name or the provider's code, never its message: a provider's text that doesn't look like a
-code is left out), start time and duration, usage as the provider reports it, and the settings that
+Each record has: provider, model, the provider's request id, status, error type (the error's class
+name or the provider's code, always a code) and error message (why the call failed, as the provider
+or the exception said it, cut to 500 characters; it may quote what the provider said), start time and duration, usage as the provider reports it, and the settings that
 change the price (copied by name, never the whole input), with where the call was billed: a Google
 project, an Azure resource, or for a provider that bills by key (OpenAI), the key's hint, its first 8
 and last 4 characters, as the provider's own key list shows them; never the key. From the context: user, task, and the call
