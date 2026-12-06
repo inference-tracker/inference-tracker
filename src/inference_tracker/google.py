@@ -48,7 +48,7 @@ from typing import Any
 
 from . import _client
 from ._proxy import Path, Proxy, get, number, put
-from ._record import Record, cancelled, code, error_name
+from ._record import Record, cancelled, code, error_message, error_name
 
 logger = logging.getLogger("inference_tracker")
 
@@ -188,12 +188,16 @@ def track(client: Any) -> Any:
             seconds = number(start.settings.get("duration_seconds"))
             if seconds is not None:
                 units["video_seconds"] = seconds * len(videos)
-        error_type = None
+        error_type = message = None
         if failure:
             error_type = code(get(failure, "code")) or "operation_error"
+            message = error_message(get(failure, "message"))
         elif isinstance(videos, list) and not videos:
             filtered = get(operation, "response", "rai_media_filtered_count")
             error_type = "filtered" if filtered else "no_video"
+            reasons = get(operation, "response", "rai_media_filtered_reasons")
+            if isinstance(reasons, list):
+                message = error_message("; ".join(r for r in reasons if isinstance(r, str)))
         _client.record(
             Record.new(
                 start.provider,
@@ -202,6 +206,7 @@ def track(client: Any) -> Any:
                 request_id=name,
                 status="error" if error_type else "ok",
                 error_type=error_type,
+                error_message=message,
                 duration_s=round(time.monotonic() - clock, 3),
                 units=units,
                 user_id=start.user_id,
@@ -249,6 +254,7 @@ def _outcome(record: Record, error: BaseException | None) -> None:
         return
     record.status = "cancelled" if cancelled(error) else "error"
     record.error_type = code(getattr(error, "status", None)) or error_name(error)
+    record.error_message = None if cancelled(error) else error_message(error)
 
 
 def _units(response: Any) -> dict[str, float]:

@@ -122,7 +122,22 @@ def test_error_status_is_recorded_and_raised(records):
     with pytest.raises(ClientError):
         track(client(fail=True)).models.generate_content(model="gemini-3.1-flash-image", contents=["x"])
     (r,) = records
-    assert (r.status, r.error_type) == ("error", "RESOURCE_EXHAUSTED")
+    assert (r.status, r.error_type, r.error_message) == ("error", "RESOURCE_EXHAUSTED", "the message quotes the prompt")
+
+
+def test_a_failed_veo_operation_carries_its_error_message(records):
+    final = NS(
+        name="projects/p/locations/us-central1/operations/op-1",
+        done=True,
+        error={"code": 3, "message": "The prompt could not be processed."},
+        response=None,
+    )
+    c = track(client(final))
+    op = c.models.generate_videos(model="veo-3.1-fast-generate-001", prompt="...", config={"duration_seconds": 8})
+    while not op.done:
+        op = c.operations.get(op)
+    assert (records[1].status, records[1].error_type) == ("error", "3")
+    assert records[1].to_wire()["error.message"] == "The prompt could not be processed."
 
 
 def test_veo_is_a_start_then_a_finish_when_the_operation_is_done(records):
@@ -158,7 +173,9 @@ def test_veo_filtered_is_an_error_finish(records):
         name="projects/p/locations/us-central1/operations/op-1",
         done=True,
         error=None,
-        response=NS(generated_videos=[], rai_media_filtered_count=1),
+        response=NS(
+            generated_videos=[], rai_media_filtered_count=1, rai_media_filtered_reasons=["Blocked by the safety filter."]
+        ),
     )
     c = track(client(final))
     op = c.models.generate_videos(model="veo-3.1-fast-generate-001", prompt="...", config={"duration_seconds": 8})
@@ -169,6 +186,7 @@ def test_veo_filtered_is_an_error_finish(records):
         "filtered",
         {"videos": 0, "video_seconds": 0},
     )
+    assert records[1].error_message == "Blocked by the safety filter."
 
 
 def test_async_and_pass_through(records):
