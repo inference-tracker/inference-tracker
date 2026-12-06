@@ -53,7 +53,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import _attach, _client, _http
 from ._context import Context, context, current
-from ._record import Record, cancelled, error_name
+from ._record import Record, cancelled, error_message, error_name
 
 logger = logging.getLogger("inference_tracker")
 
@@ -130,7 +130,7 @@ class _Call:
         self.record.request_id = call_id if isinstance(call_id, str) and call_id else None
         _client.record(self.record)
 
-    def finish(self, error_type: str | None) -> None:
+    def finish(self, error_type: str | None, message: str | None = None) -> None:
         if self.done:
             return
         self.done = True
@@ -143,6 +143,7 @@ class _Call:
                 request_id=start.request_id,
                 status="error" if error_type else "ok",
                 error_type=error_type,
+                error_message=message if error_type and error_type != "cancelled" else None,
                 duration_s=self._elapsed(),
                 user_id=start.user_id,
                 task_id=start.task_id,
@@ -153,7 +154,9 @@ class _Call:
             )
         )
 
-    def completed(self, request_id: str | None, error_type: str | None, stopped: bool = False) -> None:
+    def completed(
+        self, request_id: str | None, error_type: str | None, stopped: bool = False, message: str | None = None
+    ) -> None:
         """The whole call seen here: one "call" record. `stopped`: the app stopped waiting, so "cancelled"."""
         if self.done:
             return
@@ -161,6 +164,7 @@ class _Call:
         r = self.record
         r.phase, r.request_id = "call", request_id
         r.status, r.error_type = ("cancelled" if stopped else "error" if error_type else "ok"), error_type
+        r.error_message = message if error_type and not stopped else None
         r.duration_s = self._elapsed()
         _client.record(r)
 
@@ -234,7 +238,10 @@ class _Function:
     def remote(self) -> _Method:
         def after(call: _Call | None, result: Any, error: BaseException | None) -> Any:
             if call is not None:
-                call.completed(None, None if error is None else error_name(error), cancelled(error))
+                if error is None:
+                    call.completed(None, None)
+                else:
+                    call.completed(None, error_name(error), cancelled(error), error_message(error))
             return result
 
         return _Method(self._function.remote, lambda: _start(self._model, self._settings), after)
@@ -245,7 +252,7 @@ class _Function:
             if call is None:
                 return function_call
             if error is not None:  # never got a function call id: one failed (or cancelled) "call" record
-                call.completed(None, error_name(error), cancelled(error))
+                call.completed(None, error_name(error), cancelled(error), error_message(error))
                 return None
             call.spawned(getattr(function_call, "object_id", None))
             return _FunctionCall(function_call, call)
@@ -278,7 +285,10 @@ class _FunctionCall:
             # the call is still running on Modal, so it isn't finished.
             if cancelled(error):
                 return result
-            self._call.finish(None if error is None else error_name(error))
+            if error is None:
+                self._call.finish(None)
+            else:
+                self._call.finish(error_name(error), error_message(error))
             return result
 
         return _Method(self._function_call.get, lambda: None, after)
@@ -331,14 +341,14 @@ class _HttpWatcher:
         return host.endswith(HOST_SUFFIX)
 
     def wants_body(self, ex: _http.Exchange) -> bool:
-        return False
+        return ex.status >= 400  # a failed answer's body says why
 
     def failed(self, ex: _http.Exchange) -> None:
         call_id = _param(ex.query)  # a redirected request's call id, in its URL
         with _redirected_lock:
             started = _redirected.pop(call_id, None) if call_id else None
         call = _Call(self.model(ex.host), {}, started or (ex.started_at, ex.clock))
-        call.completed(call_id, _http.error_type(ex), cancelled(ex.error))
+        call.completed(call_id, _http.error_type(ex), cancelled(ex.error), _http.error_message(ex))
 
     def seen(self, ex: _http.Exchange) -> None:
         call_id = ex.headers.get(CALL_ID_HEADER) or _param(ex.query)
@@ -353,7 +363,7 @@ class _HttpWatcher:
         with _redirected_lock:
             started = _redirected.pop(call_id, None) if call_id else None
         call = _Call(self.model(ex.host), {}, started or (ex.started_at, ex.clock))
-        call.completed(call_id or None, None if ex.ok else f"http_{ex.status}")
+        call.completed(call_id or None, None if ex.ok else f"http_{ex.status}", message=_http.error_message(ex))
 
     def model(self, host: str) -> str:
         label = host[: -len(HOST_SUFFIX)].partition("--")[2] or host[: -len(HOST_SUFFIX)]

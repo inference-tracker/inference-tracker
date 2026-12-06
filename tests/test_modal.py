@@ -115,13 +115,14 @@ def test_remote_aio(fake, sent):
     assert phases(sent) == [("call", "video-app/generate", None, "ok")] and sent[0].user_id == "u1"
 
 
-def test_remote_that_raises_records_the_class_name_not_the_message(fake, sent):
+def test_remote_that_raises_records_the_class_name_and_the_message(fake, sent):
     fake.error = ValueError("the message quotes the prompt: a video of my kid")
     generate = tracked_modal.function("video-app", "generate")
     with pytest.raises(ValueError):
         generate.remote(ARGS)
     assert phases(sent) == [("call", "video-app/generate", None, "error")]
-    assert sent[0].error_type == "ValueError" and "kid" not in json.dumps(sent[0].to_wire())
+    assert sent[0].error_type == "ValueError"
+    assert sent[0].to_wire()["error.message"] == "the message quotes the prompt: a video of my kid"
 
 
 def test_spawn_is_a_start_with_the_function_call_id_and_get_the_finish(fake, sent):
@@ -252,6 +253,7 @@ def test_a_web_endpoint_call_is_one_record_with_the_call_id_header(sent):
         ("call", "video-app/upscale", "fc-bad", "error"),
     ]
     assert sent[1].error_type == "http_500" and all(r.user_id == "u1" for r in sent)
+    assert sent[1].error_message == "Internal Server Error"  # the failed answer's text
     assert "kid" not in json.dumps([r.to_wire() for r in sent])
 
 
@@ -328,7 +330,7 @@ def test_a_web_request_without_an_answer_is_one_failed_call(sent):
     with context(user_id="u1"), pytest.raises(httpx.ReadTimeout):
         http.post("https://acme--video-app-generate.modal.run/", json=ARGS)
     assert phases(sent) == [("call", "video-app/generate", None, "error")]
-    assert (sent[0].error_type, sent[0].user_id) == ("ReadTimeout", "u1")
+    assert (sent[0].error_type, sent[0].user_id, sent[0].error_message) == ("ReadTimeout", "u1", "no answer")
 
 
 def test_without_a_client_nothing_is_done(fake, monkeypatch):
