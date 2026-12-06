@@ -135,7 +135,7 @@ Read the merge branch as the remote has it, and write one line for each:
 | Production | What production runs: the release branch or the deploy tags (the CI and deploy files say which). When it's behind the merge branch on tracking (an older library, calls not tracked there yet), say so: the merge branch can be tracked while production still isn't. |
 | Open pull requests | `gh pr list --state open --search "inference-tracker"`, and branches named like this skill's. Anyone's, not only yours. |
 | The last list | `.inference-tracker/calls.json` from an earlier run, and the commit it was made on. |
-| The product's view | If whoever started you passed the project's state (records arriving, from which repo, calls without a user), use it. Otherwise skip this check. |
+| The product's view | If whoever started you passed the project's state (records arriving, from which repo, calls without a user), use it: it shows what production sends, which can be older than the merge branch. Otherwise skip this check. |
 
 Then say where the repo stands, in one line, as one of:
 
@@ -220,11 +220,13 @@ needs it, and don't repeat it in messages.
 - Run the repo's own tests, linters and type checks. Fix what your change broke; report what was broken
   before.
 - Import each changed module, and start each changed process locally if the repo says how, with no key:
-  the library must stay silent and the app run as before.
+  the library must send nothing (one line saying there is no key is expected) and the app run as before.
 - For each kind of call you touched, run it once against the real SDK with a fake network if you can,
   and look at the record. Fake every transport the SDK can send through (Python: `httpx`, and `httpx2` for
   openai 3.x, `requests`, `aiohttp`; Node: `fetch`, and `node:http` / `node:https` that older SDKs and the AWS
   and Google auth libraries use), or block every address but 127.0.0.1, so no test call reaches a provider.
+  Blocking `socket.create_connection` isn't enough: async clients (aiohttp, which google-genai uses for its
+  async calls) connect through the event loop, so block `socket.socket.connect` itself.
   Check the record's provider, model, usage, user or parent, and repo. Fake both ends: the provider, and
   where records go. Set `INFERENCE_TRACKER_DSN` to a server of your own on 127.0.0.1 that
   only catches what it's sent (it wins over the string in the code), so no test record ever reaches the

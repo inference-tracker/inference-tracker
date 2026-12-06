@@ -38,6 +38,11 @@ inferenceTracker.init('https://<key>@<host>', { environment: 'prod', repo: '<own
   file and import it first in the entry file (or start Node with `--import`). In Next.js, `init()` goes in
   `instrumentation.ts`'s `register()`, for the Node.js runtime. A client made earlier is still recorded, but on
   Node 22 without its usage.
+- The Node library needs Node 20 or newer. Check the Node version each deployed process runs on (`engines`,
+  the runtime in the deploy file) and the one CI tests on: an older one is a question, not a silent upgrade.
+- An SDK too old for the library to attach to: `init()` logs a warning saying so, and that client's calls
+  aren't recorded. Wrap that client by hand (`inference_tracker.<provider>.track(client)`), and say in the
+  pull request that upgrading the SDK would make the wrapper unnecessary.
 - `repo` is this repo as GitHub names it. Always write it: it tells the product which repo each record
   came from.
 - `environment` from the app's own setting for it (an environment variable, a config value), not hard-coded
@@ -110,7 +115,7 @@ covers, and the pieces added by hand where it can't attach on its own, are in
 An older setup records calls, but not the way the library does now. The rule: bring it to the latest
 library with every call recorded exactly as before. Recognise it by what sends the records:
 
-- **A library before 0.9:** clients wrapped one by one (`inference_tracker.<provider>.track(client)`,
+- **A library before 0.9, or a 0.9.x set up the old way:** clients wrapped one by one (`inference_tracker.<provider>.track(client)`,
   `track_http(...)`), the address and key read from `INFERENCE_TRACKER_URL` and `INFERENCE_TRACKER_KEY`,
   an `app=` name.
 - **The app's own code:** a module in the app that builds records and sends them itself, or a copy of the

@@ -329,14 +329,8 @@ also tells the server how many records were lost since the last one that got thr
 
 ## Adding it to an app
 
-Step-by-step guides, for people and for coding agents:
-
-- [skills/find-ai-calls/SKILL.md](skills/find-ai-calls/SKILL.md) lists every AI call in a repo or a
-  whole folder of repos, and changes nothing.
-- [skills/add-tracking/SKILL.md](skills/add-tracking/SKILL.md) starts from that list and adds
-  tracking to one app, through a pull request: say who each call is for, wrap the clients, test,
-  connect the bill, and check the numbers.
-- [skills/track-app/SKILL.md](skills/track-app/SKILL.md) (`/track-app`) does a whole app in one go:
-  runs the two guides above, opens one short pull request per repo, and ends with one table of every
-  call and where it stands. It stops only for what a person has to decide: keys, who a call is for,
-  code that looks dead, library changes.
+A guide for coding agents (and people):
+[skills/track-ai-calls/SKILL.md](skills/track-ai-calls/SKILL.md) brings one repo's tracking up to date,
+or a whole folder of repos one pull request each. It reads what's there, does only what's missing, asks only
+what the code can't answer, and works the same on a repo with no tracking, an older setup, or one already
+fully tracked. `npx inference-tracker` installs it.

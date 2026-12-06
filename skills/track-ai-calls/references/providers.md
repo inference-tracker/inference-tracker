@@ -152,6 +152,10 @@ with `kind: machine` and `tracked: no_library_yet`, without asking; its calls ca
     `modal.Function.from_name`;
   - web endpoints: `init()` records them; to name the app, `inference_tracker.modal.track_http(http, apps=[...])` once;
   - inside the team's own Modal functions: wrap the work in `with inference_tracker.modal.inside():`.
+  - a `spawn()` nobody waits on (the result is never fetched with `.get()`): only its start is recorded, and
+    a call with no end gets no cost, since Modal's bill is shared out by running time. Record the end inside
+    the function, done or failed, with the general call and `modal.current_function_call_id()` as the request
+    id: it is the id `spawn()` returned, so the two records make one call.
 - **`provider`:** `modal`.
 
 ### RunPod, Replicate, Baseten
