@@ -41,7 +41,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from . import _attach, _client, _http
-from ._record import Record, cancelled
+from ._record import Record, cancelled, error_message
 
 logger = logging.getLogger("inference_tracker")
 
@@ -122,7 +122,7 @@ class _Call:
             while len(_open) > MAX_OPEN:
                 _open.popitem(last=False)
 
-    def finish(self, error_type: str | None, metrics: dict[str, float]) -> None:
+    def finish(self, error_type: str | None, metrics: dict[str, float], message: str | None = None) -> None:
         if self.done:
             return
         self.done = True
@@ -137,6 +137,7 @@ class _Call:
                 request_id=start.request_id,
                 status="error" if error_type else "ok",
                 error_type=error_type,
+                error_message=message if error_type and error_type != "cancelled" else None,
                 duration_s=self._elapsed(),
                 units={**self.units, **metrics},
                 user_id=start.user_id,
@@ -148,7 +149,7 @@ class _Call:
             )
         )
 
-    def completed(self, error_type: str | None, stopped: bool = False) -> None:
+    def completed(self, error_type: str | None, stopped: bool = False, message: str | None = None) -> None:
         """A create that was refused or got no answer: one "call" record, without a request id."""
         if self.done:
             return
@@ -156,6 +157,7 @@ class _Call:
         r = self.record
         r.phase = "call"
         r.status, r.error_type = ("cancelled" if stopped else "error" if error_type else "ok"), error_type
+        r.error_message = message if error_type and not stopped else None
         r.duration_s, r.units = self._elapsed(), dict(self.units)
         _client.record(r)
 
@@ -190,12 +192,14 @@ class _HttpWatcher:
             status = ex.body.get("status")
             status = status.lower() if isinstance(status, str) else status
             if call is not None and status in _ENDED:
-                call.finish(_ENDED[status], _metrics(ex.body.get("metrics")))
+                error_type = _ENDED[status]
+                message = error_message(ex.body) if error_type == "error" else None
+                call.finish(error_type, _metrics(ex.body.get("metrics")), message)
 
     def failed(self, ex: _http.Exchange) -> None:
         kind, _ = _route(ex)
         if kind == "create" and (call := self._start(ex)) is not None:
-            call.completed(_http.error_type(ex), cancelled(ex.error))
+            call.completed(_http.error_type(ex), cancelled(ex.error), _http.error_message(ex))
 
     def _start(self, ex: _http.Exchange) -> _Call | None:
         try:
@@ -222,7 +226,10 @@ class _HttpWatcher:
         body = ex.body if isinstance(ex.body, Mapping) else {}
         request_id = body.get("predictionID") or body.get("id")
         if not ex.ok or not isinstance(request_id, str) or not request_id:
-            call.completed(f"http_{ex.status}" if not ex.ok else "no_prediction_id")
+            if not ex.ok:
+                call.completed(f"http_{ex.status}", message=_http.error_message(ex))
+            else:
+                call.completed("no_prediction_id")
             return
         call.created(request_id)
 

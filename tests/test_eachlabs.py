@@ -134,7 +134,15 @@ def test_a_failed_or_cancelled_prediction_finishes_with_a_code(each, sent):
         ("finish", "error", "cancelled"),
     ]
     assert sent[1].units["cost_usd"] == 0
-    assert "kid" not in json.dumps([r.to_wire() for r in sent])
+    assert "kid" not in json.dumps([r.to_wire() for r in sent])  # logs aren't a message
+
+
+def test_a_failed_prediction_carries_its_error_message(each, sent):
+    http = track_http(httpx.Client(transport=httpx.MockTransport(each.httpx)))
+    each.statuses = [{"status": "failed", "error": "Out of memory   on the GPU", "metrics": {"cost": 0}}]
+    created = http.post(f"{BASE}/prediction", json=BODY).json()
+    http.get(f"{BASE}/prediction/{created['predictionID']}")
+    assert (sent[1].phase, sent[1].error_type, sent[1].error_message) == ("finish", "error", "Out of memory on the GPU")
 
 
 def test_a_refused_create_is_one_failed_call(each, sent):
@@ -144,6 +152,7 @@ def test_a_refused_create_is_one_failed_call(each, sent):
     track_http(http)
     assert http.post(f"{BASE}/prediction", json=BODY).status_code == 400
     assert [(r.phase, r.request_id, r.status, r.error_type) for r in sent] == [("call", None, "error", "http_400")]
+    assert sent[0].to_wire()["error.message"] == "Invalid input for my kid"
 
 
 def test_a_poll_from_another_session_finishes_it_and_other_calls_pass_unseen(each, sent):
