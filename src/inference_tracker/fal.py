@@ -65,7 +65,7 @@ from typing import Any
 
 from . import _attach, _bypass, _client, _http
 from ._context import Context, context, current
-from ._record import Record, cancelled, code, error_name
+from ._record import Record, cancelled, code, error_message, error_name
 
 logger = logging.getLogger("inference_tracker")
 
@@ -147,19 +147,32 @@ def webhook(body: Any, *, model: str | None = None) -> Record | None:
             request_id=request_id,
             status="ok" if ok else "error",
             error_type=None if ok else _webhook_error_type(body),
+            error_message=None if ok else _webhook_error_message(body),
         )
         _client.record(record)
     except Exception:
         logger.exception("inference_tracker: could not record a fal webhook")
         return None
-    _safe(_record_steps, body.get("payload"), request_id, error_type=record.error_type)
+    _safe(_record_steps, body.get("payload"), request_id, error_type=record.error_type, message=record.error_message)
     return record
 
 
 def _webhook_error_type(body: Mapping[str, Any]) -> str:
     """fal puts the failure in a `detail` list, [{type, msg, error_code, loc}]: under payload for an app,
-    deeper for a workflow (payload.error.body.detail). The code or type is taken, never the message."""
+    deeper for a workflow (payload.error.body.detail). The code or type is taken; the msg is the error message."""
     return _detail_code(body.get("payload")) or "error"
+
+
+def _webhook_error_message(body: Mapping[str, Any]) -> str | None:
+    """The failure in words: the payload's own message or detail, else the body's `error` ("Invalid status
+    code: 422")."""
+    payload = body.get("payload")
+    return error_message(payload) or _detail_message(payload) or error_message(body.get("error"))
+
+
+def _detail_message(data: Any) -> str | None:
+    first = _first_detail(data)
+    return error_message({"detail": [first]}) if first is not None else None
 
 
 def _detail_code(data: Any) -> str | None:
@@ -188,9 +201,12 @@ def _first_detail(data: Any, depth: int = 0) -> Mapping[str, Any] | None:
 # --- workflow steps --------------------------------------------------------------------------------
 
 
-def _record_steps(result: Any, run_id: Any, *, error_type: str | None = None, **fields: Any) -> None:
+def _record_steps(
+    result: Any, run_id: Any, *, error_type: str | None = None, message: str | None = None, **fields: Any
+) -> None:
     """One "call" record for each step in a workflow result's `nodes`, with the run as parent. error_type
-    is given for a failed run: it goes on the step named by node_id. `fields` (user, task) go on every record."""
+    (and its message) is given for a failed run: it goes on the step named by node_id. `fields` (user, task)
+    go on every record."""
     nodes = result.get("nodes") if isinstance(result, Mapping) else None
     if not isinstance(nodes, Mapping) or not isinstance(run_id, str) or not run_id:
         return
@@ -202,14 +218,26 @@ def _record_steps(result: Any, run_id: Any, *, error_type: str | None = None, **
             continue
         fallback = node.get("fallback")
         if isinstance(fallback, Mapping):  # the step's first model failed and another one did the step
-            # The reason is kept when it is a code; fal may put a sentence there, which could quote the input.
+            # The reason is the error type when it is a code; a sentence goes in the error message.
             failed = code(fallback.get("reason")) or "fallback"
-            _record_step(fallback.get("failed_endpoint"), fallback.get("failed_request_id"), run_id, failed, fields)
-        step_error = error_type if key == failed_node else None
-        _record_step(node.get("endpoint"), node.get("request_id"), run_id, step_error, fields)
+            reason = error_message(fallback.get("reason"))
+            _record_step(
+                fallback.get("failed_endpoint"), fallback.get("failed_request_id"), run_id, failed, fields, reason
+            )
+        failed_here = key == failed_node
+        _record_step(
+            node.get("endpoint"),
+            node.get("request_id"),
+            run_id,
+            error_type if failed_here else None,
+            fields,
+            message if failed_here else None,
+        )
 
 
-def _record_step(endpoint: Any, request_id: Any, run_id: str, error_type: str | None, fields: dict) -> None:
+def _record_step(
+    endpoint: Any, request_id: Any, run_id: str, error_type: str | None, fields: dict, message: str | None = None
+) -> None:
     """A step without a request id can't be matched to the bill: it isn't recorded. The endpoint is kept as
     fal gives it, case included."""
     if not isinstance(request_id, str) or not request_id:
@@ -221,6 +249,7 @@ def _record_step(endpoint: Any, request_id: Any, run_id: str, error_type: str | 
             request_id=request_id,
             status="error" if error_type else "ok",
             error_type=error_type,
+            error_message=message if error_type else None,
             parent_provider=PROVIDER,
             parent_request_id=run_id,
             **fields,
@@ -267,8 +296,8 @@ class _Call:
         if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
             self.units["inference_seconds"] = float(seconds)
 
-    def finish(self, error_type: str | None, result: Any = None) -> None:
-        """`result` is what fal returned, for the steps of a workflow run."""
+    def finish(self, error_type: str | None, result: Any = None, message: str | None = None) -> None:
+        """`result` is what fal returned, for the steps of a workflow run; `message`, why it failed."""
         if self.done:
             return
         self.done = True
@@ -281,6 +310,7 @@ class _Call:
                 request_id=start.request_id,
                 status="error" if error_type else "ok",
                 error_type=error_type,
+                error_message=message if error_type and error_type != "cancelled" else None,
                 duration_s=self._elapsed(),
                 units=self._units(),
                 user_id=start.user_id,
@@ -296,15 +326,18 @@ class _Call:
                 result, start.request_id, user_id=start.user_id, task_id=start.task_id, call_name=start.call_name
             )
 
-    def completed(self, request_id: str | None, error_type: str | None, stopped: bool = False) -> None:
+    def completed(
+        self, request_id: str | None, error_type: str | None, stopped: bool = False, message: str | None = None
+    ) -> None:
         """The whole call seen here (run(), or a submit that failed): one "call" record. `stopped`: the app
-        stopped waiting (see cancelled()), so the status is "cancelled", not "error"."""
+        stopped waiting (see cancelled()), so the status is "cancelled", not "error", and no message."""
         if self.done:
             return
         self.done = True
         r = self.record
         r.phase, r.request_id = "call", request_id
         r.status, r.error_type = ("cancelled" if stopped else "error" if error_type else "ok"), error_type
+        r.error_message = message if error_type and not stopped else None
         r.duration_s, r.units = self._elapsed(), self._units()
         _client.record(r)
 
@@ -368,10 +401,12 @@ class _Tracker:
         with self._lock:
             return self._open.get(request_id)
 
-    def finish(self, call: _Call | None, error_type: str | None, result: Any = None) -> None:
+    def finish(
+        self, call: _Call | None, error_type: str | None, result: Any = None, message: str | None = None
+    ) -> None:
         if call is not None:
             self.take(call.record.request_id)
-            call.finish(error_type, result)
+            call.finish(error_type, result, message)
 
 
 # --- the wrappers ----------------------------------------------------------------------------------
@@ -415,7 +450,7 @@ class _Handle:
 
     def _failed(self, error: BaseException) -> None:
         if not cancelled(error):  # the app stopped waiting: fal may still be running it, so no finish
-            _safe(self._tracker.finish, self._call, _error_type(error))
+            _safe(self._tracker.finish, self._call, _error_type(error), None, error_message(error))
 
 
 class _AsyncHandle(_Handle):
@@ -530,24 +565,25 @@ class _Client:
         if call is None:
             return
         if call.record.request_id is None:
-            _safe(call.completed, None, _error_type(error), cancelled(error))
+            _safe(call.completed, None, _error_type(error), cancelled(error), error_message(error))
         elif cancelled(error):
             _safe(self._tracker.keep, call)
         else:
-            _safe(self._tracker.finish, call, _error_type(error))
+            _safe(self._tracker.finish, call, _error_type(error), None, error_message(error))
 
     def _result_failed(self, call: _Call | None, error: BaseException) -> None:
         if cancelled(error):
             _safe(self._tracker.keep, call)  # still open: the result can be fetched again
         else:
-            _safe(self._tracker.finish, call, _error_type(error))
+            _safe(self._tracker.finish, call, _error_type(error), None, error_message(error))
 
     def _ran(self, call: _Call | None, token: contextvars.Token, error: BaseException | None) -> None:
         request_id = _seen_request_id.get()
         _seen_request_id.reset(token)
         if call is not None:
             error_type = _error_type(error) if error is not None else None
-            _safe(call.completed, request_id, error_type, cancelled(error))
+            message = error_message(error) if error is not None else None
+            _safe(call.completed, request_id, error_type, cancelled(error), message)
 
 
 class _AsyncClient(_Client):
@@ -719,7 +755,7 @@ class _HttpWatcher:
     def failed(self, ex: _http.Exchange) -> None:
         kind, _, model = _route(ex)
         if kind in ("submit", "run") and (call := self._start(ex, model)) is not None:
-            call.completed(None, _http.error_type(ex), cancelled(ex.error))
+            call.completed(None, _http.error_type(ex), cancelled(ex.error), _http.error_message(ex))
 
     def _start(self, ex: _http.Exchange, model: str) -> _Call | None:
         arguments = ex.request_json() if self.settings else None  # read only for the settings copied from it
@@ -728,7 +764,8 @@ class _HttpWatcher:
     def _submitted(self, ex: _http.Exchange, model: str) -> None:
         if not ex.ok:
             if _from_fal(ex) and (call := self._start(ex, model)) is not None:
-                call.completed(ex.headers.get(REQUEST_ID_HEADER), _http_error_type(ex) or f"http_{ex.status}")
+                error_type = _http_error_type(ex) or f"http_{ex.status}"
+                call.completed(ex.headers.get(REQUEST_ID_HEADER), error_type, message=_http.error_message(ex))
             return
         request_id = ex.body.get("request_id") if isinstance(ex.body, Mapping) else None
         if not isinstance(request_id, str) or not request_id:
@@ -746,7 +783,8 @@ class _HttpWatcher:
             return
         _billable_units(ex, call)
         request_id = ex.headers.get(REQUEST_ID_HEADER)
-        call.completed(request_id, None if ex.ok else _http_error_type(ex) or f"http_{ex.status}")
+        error_type = None if ex.ok else _http_error_type(ex) or f"http_{ex.status}"
+        call.completed(request_id, error_type, message=_http.error_message(ex))
         if ex.ok and _asks_envelope(ex):
             _safe(_record_steps, ex.body, request_id)
 
@@ -759,7 +797,7 @@ class _HttpWatcher:
                 return  # doesn't say the request failed: it may still be running
             error_type = f"http_{ex.status}"
         _billable_units(ex, call)
-        _http_calls.finish(call, error_type, ex.body if ex.ok and call.envelope else None)
+        _http_calls.finish(call, error_type, ex.body if ex.ok and call.envelope else None, _http.error_message(ex))
 
 
 def _route(ex: _http.Exchange) -> tuple[str | None, str | None, str]:
@@ -786,7 +824,7 @@ def _from_fal(ex: _http.Exchange) -> bool:
 
 def _http_error_type(ex: _http.Exchange) -> str | None:
     """fal's code for a failed answer: the x-fal-error-type header, or the body's error_type or detail.
-    Never the message. None when the answer has none."""
+    None when the answer has none; the message is _http.error_message()'s."""
     found = code(ex.headers.get(ERROR_TYPE_HEADER))
     if found is not None:
         return found
@@ -831,7 +869,7 @@ def _watch_request_ids(http: Any, is_async: bool) -> None:
 
 
 def _error_type(error: BaseException) -> str:
-    """fal's error code when its exception carries one, else the exception's class name. Never a message."""
+    """fal's error code when its exception carries one, else the exception's class name. Always a code."""
     return code(getattr(error, "error_type", None)) or error_name(error)
 
 

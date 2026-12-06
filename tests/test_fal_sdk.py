@@ -128,6 +128,7 @@ def test_refused_result_is_a_finish_with_fals_error_type(fal, sent):
         handle.get(interval=0)
     assert phases(sent) == [("start", "req-1", None), ("finish", "req-1", "error")]
     assert sent[1].error_type == "content_policy_violation"
+    assert sent[1].error_message == "refused: a photo of my kid"  # the detail's msg, not the list itself
 
 
 def test_async_client(fal, sent):

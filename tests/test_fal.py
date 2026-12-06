@@ -227,7 +227,7 @@ def test_a_failed_result_is_a_finish_with_the_providers_error_code(sent):
         handle.get()
     assert phases(sent) == [("start", "req-1", None), ("finish", "req-1", "error")]
     assert sent[1].error_type == "content_policy_violation"
-    assert "kid" not in str(sent[1].to_wire())
+    assert sent[1].to_wire()["error.message"] == "the message quotes the prompt: a photo of my kid"
 
 
 def test_a_failed_submit_is_one_failed_call_without_request_id(sent):
@@ -300,7 +300,7 @@ def test_submit_with_webhook_is_a_start_and_the_webhook_body_is_the_finish(sent)
     assert finish.user_id == "u1"
 
 
-def test_webhook_failure_takes_the_error_code_not_the_message(sent):
+def test_webhook_failure_takes_the_error_code_and_the_message(sent):
     body = {
         "request_id": "req-1",
         "status": "ERROR",
@@ -318,8 +318,10 @@ def test_webhook_failure_takes_the_error_code_not_the_message(sent):
     }
     finish = webhook(body, model="fal-ai/flux/dev")
     assert finish.status == "error" and finish.error_type == "CONTENT_POLICY" and finish.model == "fal-ai/flux/dev"
-    assert "kid" not in str(finish.to_wire())
-    assert webhook({"request_id": "req-2", "status": "ERROR", "payload": {}}).error_type == "error"
+    assert finish.to_wire()["error.message"] == "prompt refused: a photo of my kid"  # the payload's, before `error`
+    bare = webhook({"request_id": "req-2", "status": "ERROR", "error": "Invalid status code: 422", "payload": {}})
+    assert bare.error_type == "error" and bare.error_message == "Invalid status code: 422"
+    assert webhook({"request_id": "req-3", "status": "ERROR", "payload": {}}).error_message is None
 
 
 def test_webhook_without_a_request_id_records_nothing(sent):
@@ -403,7 +405,7 @@ def test_webhook_of_a_failed_workflow_run_marks_the_step_that_failed(sent):
     step = ("acme-compute/test-myapp-image-synthesis", "01a12c51-97b0-78d2-b446-1d5e1c2cfce4")
     assert steps(sent) == [(*step, "error", "file_download_error")]
     assert sent[1].parent_request_id == body["request_id"]
-    assert "(left out)" not in json.dumps([r.to_wire() for r in sent])  # never fal's messages
+    assert finish.error_message == sent[1].error_message == "(left out)"  # the detail's msg, on the run and step
 
 
 def test_only_the_step_named_by_node_id_failed(sent):
@@ -728,7 +730,7 @@ def test_a_cancelled_run_or_submit_is_one_cancelled_call(sent):
 # --- no free text, no work without a client -------------------------------------------------------
 
 
-def test_a_fallback_reason_is_kept_only_when_it_is_a_code(sent):
+def test_a_fallback_reason_is_a_message_when_it_is_not_a_code(sent):
     body = fixture("fal_workflow_webhook_ok.json")
     body["payload"]["nodes"]["node-v-zFBFeDx7"] = {
         "endpoint": "bytedance/seedance/v1/lite/image-to-video",
@@ -741,7 +743,8 @@ def test_a_fallback_reason_is_kept_only_when_it_is_a_code(sent):
     }
     webhook(body)
     assert steps(sent)[2] == ("minimax/hailuo-02/standard/image-to-video", "c3", "error", "fallback")
-    assert "kid" not in json.dumps([r.to_wire() for r in sent])
+    assert sent[3].error_message == "The model refused: a photo of my kid"
+    assert sent[4].error_message is None  # the step the fallback did is ok
 
 
 def test_an_error_code_that_is_text_is_not_kept(sent):

@@ -215,7 +215,7 @@ def test_a_refused_result_finishes_with_the_error_type_header(fal, sent):
     queue_flow(http)
     assert phases(sent)[-1] == ("finish", "fal-ai/flux/dev", "req-1", "error")
     assert sent[-1].error_type == "content_policy_violation"
-    assert "prompt" not in json.dumps(sent[-1].to_wire())
+    assert sent[-1].to_wire()["error.message"] == "the message quotes the prompt"
 
 
 def test_an_answer_that_doesnt_say_it_failed_leaves_the_request_open(fal, sent):
