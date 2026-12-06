@@ -32,6 +32,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 from . import _bypass, _client
+from ._record import error_message as _error_message
 from ._record import error_name
 
 logger = logging.getLogger("inference_tracker")
@@ -61,6 +62,7 @@ class Exchange:
         self.started_at, self.clock = started  # unix seconds and time.monotonic() when the request was sent
         self.duration_s = round(elapsed, 3)  # until the answer's headers came (or the error)
         self.body: Any = None  # the answer's JSON, when the watcher asked for it
+        self.text: str | None = None  # a failed answer's body when it isn't JSON (for its error message)
         self.error = error  # why there is no answer
         self._request = request
 
@@ -177,6 +179,14 @@ def error_type(ex: Exchange) -> str | None:
     return error_name(ex.error) if ex.error is not None else None
 
 
+def error_message(ex: Exchange) -> str | None:
+    """Why a request failed, in words: from the exception when it got no answer, else from the answer's body
+    (when the watcher read it). None for an answer that says nothing."""
+    if ex.error is not None:
+        return _error_message(ex.error)
+    return None if ex.ok else _error_message(ex.body) or _error_message(ex.text)
+
+
 # Which watched session reports a request, per watcher: the first one it goes through. A session can send through
 # a transport with a session of its own inside (fal_client's retries on a backup domain that way), and the
 # request then passes both; the inner one stays quiet, or a call would be recorded twice.
@@ -232,7 +242,7 @@ def _watch_httpx(session: Any, watcher: Watcher) -> bool:
         if ex is not None:
             if wanted:
                 response.read()
-                ex.body = _json(response.content)
+                _read(ex, response.content)
             _seen(watcher, ex)
 
     async def on_request_async(request: Any) -> None:
@@ -243,7 +253,7 @@ def _watch_httpx(session: Any, watcher: Watcher) -> bool:
         if ex is not None:
             if wanted:
                 await response.aread()
-                ex.body = _json(response.content)
+                _read(ex, response.content)
             _seen(watcher, ex)
 
     request_hook, response_hook = (on_request_async, on_response_async) if is_async else (on_request, on_response)
@@ -275,7 +285,7 @@ def _watch_requests(session: Any, watcher: Watcher) -> bool:
             logger.exception("inference_tracker: could not read an HTTP answer")
             return None
         if wanted:
-            ex.body = _json(response.content)
+            _read(ex, response.content)
         _seen(watcher, ex)
         return None  # a hook that returns something replaces the response
 
@@ -289,6 +299,15 @@ def _seen(watcher: Watcher, ex: Exchange) -> None:
         watcher.seen(ex)
     except Exception:
         logger.exception("inference_tracker: tracking an HTTP call failed")
+
+
+def _read(ex: Exchange, content: Any) -> None:
+    ex.body = _json(content)
+    if ex.body is None and not ex.ok and content:
+        try:
+            ex.text = (content.decode("utf-8", "replace") if isinstance(content, bytes) else str(content))[:2000]
+        except Exception:
+            pass
 
 
 def _json(content: Any) -> Any:

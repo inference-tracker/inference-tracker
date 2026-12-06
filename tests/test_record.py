@@ -1,6 +1,6 @@
 import json
 
-from inference_tracker import Record, context, error_name
+from inference_tracker import Record, context, error_message, error_name
 
 
 def test_new_record_takes_the_current_context():
@@ -100,3 +100,71 @@ def test_a_record_names_the_call_it_came_from():
     assert r.call_name == "prompt-suggestions" and r.user_id == "u1"
     assert r.to_wire()["call_name"] == "prompt-suggestions"
     assert "call_name" not in Record.new("fal", "fal-ai/flux/dev").to_wire()  # not named: not sent
+
+
+def test_error_message_is_sent_cut_to_500_characters_with_whitespace_collapsed():
+    r = Record.new("fal", "fal-ai/flux/dev", status="error", error_type="http_400", error_message="bad \n\t input")
+    assert r.to_wire()["error.message"] == "bad input" and r.to_wire()["error.type"] == "http_400"
+    r.error_message = "x" * 600
+    sent = r.to_wire()["error.message"]
+    assert len(sent) == 500 and sent == "x" * 499 + "…"
+    r.error_message = "  "
+    assert "error.message" not in r.to_wire()
+    assert error_message("y" * 500) == "y" * 500  # exactly 500: not cut
+
+
+def test_error_message_from_a_body():
+    assert error_message({"error": {"code": "invalid_value", "message": "Invalid size."}}) == "Invalid size."
+    assert error_message({"error": "Invalid status code: 422"}) == "Invalid status code: 422"
+    assert error_message({"detail": "Request timed out"}) == "Request timed out"
+    assert error_message({"detail": [{"msg": "field required", "loc": ["body"]}, {"msg": "too long"}]}) == (
+        "field required; too long"
+    )
+    assert error_message({"message": "slow down"}) == error_message({"msg": "slow down"}) == "slow down"
+    assert error_message("upstream connect error") == "upstream connect error"
+
+
+def test_a_body_with_no_message_gives_none():
+    for body in ({"error": {"code": "x"}}, {"detail": []}, {"status": 500}, "", "<html>Bad Gateway</html>", None, 42):
+        assert error_message(body) is None
+
+
+def test_error_message_prefers_the_providers_message_kept_on_the_exception():
+    import fal_client
+    import httpx
+    import openai
+    import requests
+    from google.genai import errors
+
+    request = httpx.Request("POST", "https://api.example.com/v1/x")
+    response = httpx.Response(400, json={"error": {"message": "Invalid size."}}, request=request)
+    body = {"message": "Invalid size.", "type": "invalid_request_error"}
+    assert error_message(openai.BadRequestError("Error code: 400 - {...}", response=response, body=body)) == (
+        "Invalid size."
+    )
+    assert error_message(httpx.HTTPStatusError("Client error '400'", request=request, response=response)) == (
+        "Invalid size."
+    )
+
+    fal = httpx.Response(422, json={"detail": [{"msg": "refused", "type": "x"}]}, request=request)
+    assert error_message(fal_client.FalClientHTTPError([{"msg": "refused"}], 422, {}, response=fal)) == "refused"
+
+    genai = {"error": {"code": 429, "message": "Quota exceeded.", "status": "RESOURCE_EXHAUSTED"}}
+    assert error_message(errors.ClientError(429, genai)) == "Quota exceeded."
+
+    answer = requests.Response()
+    answer.status_code, answer._content = 503, b"Service Unavailable"
+    assert error_message(requests.HTTPError("503 Server Error", response=answer)) == "Service Unavailable"
+
+    assert error_message(ValueError("plain")) == "plain" and error_message(ValueError()) is None
+
+
+def test_error_message_takes_a_urls_query_out_and_never_raises():
+    message = "failed for url 'https://api.example.com/v1/x?key=SECRET&b=2' (400)"
+    assert error_message(RuntimeError(message)) == "failed for url 'https://api.example.com/v1/x' (400)"
+
+    class Broken(Exception):
+        def __str__(self):
+            raise RuntimeError("no")
+
+    assert error_message(Broken()) is None

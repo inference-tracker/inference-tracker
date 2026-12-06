@@ -3,6 +3,10 @@
 Never holds prompts, images, URLs or outputs. Cost is not here either: it comes from
 the provider's bill, matched by request_id or split by the usage in `units`.
 
+A failed call carries its error twice: error_type, a code ("FalClientHTTPError", "http_400"), and
+error_message, the error's text cut to 500 characters, so the product can show why it failed. The
+message is what the provider or the exception said, so it may quote part of the input.
+
 A call can be recorded in two parts when its result arrives somewhere else (fal's
 queue with a webhook, RunPod /run, Veo's long-running operations): a "start" record
 when it is sent and a "finish" record when the result comes back. The server joins
@@ -18,6 +22,7 @@ On the wire, fields that OpenTelemetry's GenAI conventions name use those names.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import math
 import re
@@ -35,8 +40,11 @@ Phase = Literal["call", "start", "finish"]
 Status = Literal["ok", "error", "cancelled"]
 
 # What an error type or a provider's code looks like. Anything else (a sentence, a message that could quote
-# the input) is not copied onto a record.
+# the input) is not copied into error_type: it goes in error_message.
 _CODE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+MESSAGE_LIMIT = 500  # characters of an error message kept on a record
+# A URL's query and fragment, taken out of a message: a key can be sent there (Google's ?key=...).
+_URL_QUERY = re.compile(r"(https?://[^\s?#'\"<>]*)[?#][^\s'\"<>]*")
 
 
 @dataclass
@@ -47,7 +55,8 @@ class Record:
     phase: Phase = "call"
     request_id: str | None = None  # the provider's id for this call: how the bill is matched
     status: Status | None = None  # None on a "start" record
-    error_type: str | None = None  # the exception's class name or the provider's error code, never a message
+    error_type: str | None = None  # the exception's class name or the provider's error code: always a code
+    error_message: str | None = None  # what the error said (see error_message()), cut to 500 characters
     started_at: float | None = None  # unix seconds
     duration_s: float | None = None
     # Usage as the provider reports it: input_tokens, output_tokens, cached_input_tokens, cache_write_input_tokens,
@@ -98,6 +107,7 @@ class Record:
             "gen_ai.response.id": self.request_id,
             "status": self.status,
             "error.type": _error_type(self.error_type),
+            "error.message": _message(self.error_message),
             "started_at": self.started_at,
             "duration_s": self.duration_s,
             "units": _numbers(self.units),
@@ -142,13 +152,13 @@ def _error_type(value: str | None) -> str | None:
 
 
 def error_name(error: BaseException) -> str:
-    """What goes in error_type for an exception: its class name. The message can quote the input."""
+    """What goes in error_type for an exception: its class name. Its message goes in error_message."""
     return type(error).__name__
 
 
 def code(value: object) -> str | None:
     """`value` when it looks like a code ("content_policy_violation", "INVALID_ARGUMENT", "429"), else None:
-    a provider's free text (a reason, a message) can quote the input, so it never goes on a record."""
+    a provider's free text (a reason, a message) is not a code; it goes in error_message."""
     if isinstance(value, int) and not isinstance(value, bool):
         value = str(value)
     return value if isinstance(value, str) and _CODE.match(value) else None
@@ -159,3 +169,92 @@ def cancelled(error: BaseException | None) -> bool:
     ran out (asyncio's, or a client's that is a TimeoutError, like fal_client's). The provider may still be
     running the call, and billing it, so this isn't the call failing."""
     return isinstance(error, (asyncio.CancelledError, TimeoutError, asyncio.TimeoutError))
+
+
+def error_message(source: object) -> str | None:
+    """Why a call failed, in words, from what a wrapper has: an exception, or the body of an error answer.
+    Cut to 500 characters, whitespace collapsed, a URL's query taken out; None when there is nothing useful.
+    Never raises.
+
+    - An exception: the provider's own message when the SDK kept the answer (openai's `.body`, google's
+      `.message`, the `.response` of fal_client's, httpx's and requests' HTTP errors), else str(error).
+    - A body: {"error": {"message": ...}}, {"error": "..."}, {"detail": "..." or [{"msg": ...}]} (fal),
+      {"message": ...} or {"msg": ...}; or a short text."""
+    try:
+        if isinstance(source, BaseException):
+            return _message(_from_exception(source))
+        return _message(_from_body(source))
+    except Exception:
+        return None
+
+
+def _from_exception(error: BaseException) -> str | None:
+    response = getattr(error, "response", None)  # fal_client's, httpx's, requests', google genai's
+    found = _from_body(getattr(error, "body", None)) or _from_json(response)  # openai's body is the parsed answer
+    if found:
+        return found
+    message = getattr(error, "message", None)  # google genai's, litellm's, fal_client's
+    if isinstance(message, str) and message.strip():
+        return message
+    return _from_text(response) or str(error)
+
+
+def _from_json(response: Any) -> str | None:
+    """The message in the JSON of an HTTP answer kept on an exception (httpx or requests)."""
+    try:
+        data = response.json() if response is not None else None
+        if inspect.isawaitable(data):  # an async client's answer (aiohttp): not read here
+            getattr(data, "close", lambda: None)()
+            return None
+        return _from_body(data)
+    except Exception:
+        return None
+
+
+def _from_text(response: Any) -> str | None:
+    try:
+        text = response.text if response is not None else None
+    except Exception:
+        return None
+    return _from_body(text) if isinstance(text, str) else None
+
+
+def _from_body(body: Any, depth: int = 0) -> str | None:
+    if depth > 5:
+        return None
+    if isinstance(body, str):
+        text = body.strip()
+        return None if not text or text.startswith("<") else text  # an HTML page says nothing useful
+    if isinstance(body, list):
+        return _from_body(body[0], depth + 1) if len(body) == 1 else None
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if isinstance(error, dict):
+        found = _from_body(error, depth + 1)
+        if found:
+            return found
+    elif isinstance(error, str) and error.strip():
+        return error
+    detail = body.get("detail")
+    if isinstance(detail, str) and detail.strip():
+        return detail
+    if isinstance(detail, list):  # fal's (and FastAPI's) [{"msg": ..., "type": ..., "loc": [...]}]
+        msgs = [d["msg"] for d in detail if isinstance(d, dict) and isinstance(d.get("msg"), str) and d["msg"]]
+        if msgs:
+            return "; ".join(msgs)
+    for key in ("message", "msg", "Message"):
+        value = body.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def _message(value: object) -> str | None:
+    """A last check that error_message is short text, whatever a wrapper put there."""
+    if not isinstance(value, str):
+        return None
+    text = _URL_QUERY.sub(r"\1", " ".join(value.split()))
+    if not text:
+        return None
+    return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 1] + "…"

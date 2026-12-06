@@ -3,7 +3,7 @@
 from . import eachlabs, fal, google, litellm, modal, openai, pruna
 from ._client import Client, flush, init, record, shutdown
 from ._context import Context, context, current
-from ._record import Record, error_name
+from ._record import Record, error_message, error_name
 from ._version import __version__
 
 __all__ = [
@@ -13,6 +13,7 @@ __all__ = [
     "context",
     "current",
     "eachlabs",
+    "error_message",
     "error_name",
     "fal",
     "google",
