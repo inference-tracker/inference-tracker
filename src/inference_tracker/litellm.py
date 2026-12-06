@@ -71,7 +71,7 @@ from . import _client, _code
 from ._context import Context
 from ._context import current as _current_context
 from ._proxy import get, number, put
-from ._record import Record, cancelled, code, error_name
+from ._record import Record, cancelled, code, error_message, error_name
 from .google import GEMINI, VERTEX
 from .openai import AZURE, OPENAI
 
@@ -371,6 +371,8 @@ def _after(
         elif failed:
             found = code((headers.get("x-amzn-errortype") or "").split(":")[0])
             record.error_type = found or (error_name(error) if isinstance(error, BaseException) else "error")
+            if record.status == "error":
+                record.error_message = error_message(error)
         _client.record(record)
     except Exception:
         logger.exception("inference_tracker: could not record a litellm call")

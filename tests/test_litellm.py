@@ -228,7 +228,7 @@ def test_bedrock_error_is_recorded_by_its_code_and_raised(fake, records):
     assert (r.provider, r.model, r.status) == ("aws.bedrock", PROFILE, "error")
     assert (r.error_type, r.request_id, r.user_id) == ("ValidationException", "rid-err", "u5")
     assert r.units == {}
-    assert "kid" not in repr(r.to_wire())
+    assert r.to_wire()["error.message"] == "the input quotes a photo of my kid"  # Bedrock's own message
 
 
 def test_bedrock_async_error(fake, records):
