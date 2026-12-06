@@ -164,7 +164,7 @@ def test_submit_and_poll_is_a_start_and_a_finish(pruna, sent):
     assert "kid" not in wire and "https://" not in wire  # no prompt, no media URL
 
 
-def test_a_failed_or_canceled_prediction_finishes_with_a_code_not_the_message(pruna, sent):
+def test_a_failed_or_canceled_prediction_finishes_with_a_code_and_the_message(pruna, sent):
     pruna.statuses = [
         {"status": "failed", "message": "Prediction failed", "error": "Number of samples, -5, must be non-negative."}
     ]
@@ -178,7 +178,8 @@ def test_a_failed_or_canceled_prediction_finishes_with_a_code_not_the_message(pr
         ("start", None, None),
         ("finish", "error", "cancelled"),
     ]
-    assert "samples" not in json.dumps([r.to_wire() for r in sent])
+    assert sent[1].error_message == "Number of samples, -5, must be non-negative."  # `error` before `message`
+    assert sent[3].error_message is None  # cancelled: no message
 
 
 def sync_flow(http):
@@ -221,7 +222,7 @@ def test_a_refused_submit_is_one_failed_call_with_prunas_code(pruna, sent):
         ("call", "req_1234567890", "error", "VALIDATION_ERROR"),
         ("call", None, "error", "http_422"),
     ]
-    assert "kid" not in json.dumps([r.to_wire() for r in sent])
+    assert [r.error_message for r in sent] == ["prompt mentions my kid", "- input.prompt: Field required"]
 
 
 def test_a_submit_without_an_answer_is_one_failed_call(pruna, sent):

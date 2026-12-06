@@ -48,7 +48,7 @@ from typing import Any
 
 from . import _attach, _client, _http
 from ._proxy import get
-from ._record import Record, cancelled, code
+from ._record import Record, cancelled, code, error_message
 
 logger = logging.getLogger("inference_tracker")
 
@@ -128,7 +128,7 @@ class _Call:
             while len(_open) > MAX_OPEN:
                 _open.popitem(last=False)
 
-    def finish(self, error_type: str | None) -> None:
+    def finish(self, error_type: str | None, message: str | None = None) -> None:
         if self.done:
             return
         self.done = True
@@ -143,6 +143,7 @@ class _Call:
                 request_id=start.request_id,
                 status="error" if error_type else "ok",
                 error_type=error_type,
+                error_message=message if error_type and error_type != "cancelled" else None,
                 duration_s=self._elapsed(),
                 units=dict(self.units),
                 user_id=start.user_id,
@@ -154,7 +155,9 @@ class _Call:
             )
         )
 
-    def completed(self, request_id: str | None, error_type: str | None, stopped: bool = False) -> None:
+    def completed(
+        self, request_id: str | None, error_type: str | None, stopped: bool = False, message: str | None = None
+    ) -> None:
         """The whole call seen here (a Try-Sync answer, a refused or unanswered submit): one "call" record."""
         if self.done:
             return
@@ -162,6 +165,7 @@ class _Call:
         r = self.record
         r.phase, r.request_id = "call", request_id
         r.status, r.error_type = ("cancelled" if stopped else "error" if error_type else "ok"), error_type
+        r.error_message = message if error_type and not stopped else None
         r.duration_s, r.units = self._elapsed(), dict(self.units)
         _client.record(r)
 
@@ -195,12 +199,12 @@ class _HttpWatcher:
             call = _peek(request_id)
             status = ex.body.get("status")
             if call is not None and status in _ENDED:
-                call.finish(_ENDED[status])
+                call.finish(_ENDED[status], _failure(ex.body, _ENDED[status]))
 
     def failed(self, ex: _http.Exchange) -> None:
         kind, _ = _route(ex)
         if kind == "submit" and (call := self._start(ex)) is not None:
-            call.completed(None, _http.error_type(ex), cancelled(ex.error))
+            call.completed(None, _http.error_type(ex), cancelled(ex.error), _http.error_message(ex))
 
     def _start(self, ex: _http.Exchange) -> _Call | None:
         try:
@@ -224,13 +228,14 @@ class _HttpWatcher:
         if not ex.ok:
             request_id = body.get("request_id")
             error_type = code(get(body, "error", "code")) or f"http_{ex.status}"
-            call.completed(request_id if isinstance(request_id, str) and request_id else None, error_type)
+            request_id = request_id if isinstance(request_id, str) and request_id else None
+            call.completed(request_id, error_type, message=_http.error_message(ex))
             return
         request_id = body.get("id")
         request_id = request_id if isinstance(request_id, str) and request_id else None
         status = body.get("status")
         if status in _ENDED:  # Try-Sync: the finished result (no id in it, as Pruna documents it)
-            call.completed(request_id, _ENDED[status])
+            call.completed(request_id, _ENDED[status], message=_failure(body, _ENDED[status]))
         elif request_id is not None:
             call.submitted(request_id)
 
@@ -243,6 +248,11 @@ def _route(ex: _http.Exchange) -> tuple[str | None, str | None]:
     if ex.method == "GET" and match is not None:
         return "status", match["id"]
     return None, None
+
+
+def _failure(body: Any, error_type: str | None) -> str | None:
+    """A failed prediction's message (its `error`); none for one that succeeded or was cancelled."""
+    return error_message(body) if error_type == "failed" else None
 
 
 def _peek(request_id: Any) -> _Call | None:
