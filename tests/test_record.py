@@ -102,15 +102,15 @@ def test_a_record_names_the_call_it_came_from():
     assert "call_name" not in Record.new("fal", "fal-ai/flux/dev").to_wire()  # not named: not sent
 
 
-def test_error_message_is_sent_cut_to_500_characters_with_whitespace_collapsed():
+def test_error_message_is_sent_cut_to_2000_characters_with_whitespace_collapsed():
     r = Record.new("fal", "fal-ai/flux/dev", status="error", error_type="http_400", error_message="bad \n\t input")
     assert r.to_wire()["error.message"] == "bad input" and r.to_wire()["error.type"] == "http_400"
-    r.error_message = "x" * 600
+    r.error_message = "x" * 2100
     sent = r.to_wire()["error.message"]
-    assert len(sent) == 500 and sent == "x" * 499 + "…"
+    assert len(sent) == 2000 and sent == "x" * 1999 + "…"
     r.error_message = "  "
     assert "error.message" not in r.to_wire()
-    assert error_message("y" * 500) == "y" * 500  # exactly 500: not cut
+    assert error_message("y" * 2000) == "y" * 2000  # exactly 2,000: not cut
 
 
 def test_error_message_from_a_body():

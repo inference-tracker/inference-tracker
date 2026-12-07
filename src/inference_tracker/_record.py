@@ -4,7 +4,7 @@ Never holds prompts, images, URLs or outputs. Cost is not here either: it comes 
 the provider's bill, matched by request_id or split by the usage in `units`.
 
 A failed call carries its error twice: error_type, a code ("FalClientHTTPError", "http_400"), and
-error_message, the error's text cut to 500 characters, so the product can show why it failed. The
+error_message, the error's text cut to 2,000 characters, so the product can show why it failed. The
 message is what the provider or the exception said, so it may quote part of the input.
 
 A call can be recorded in two parts when its result arrives somewhere else (fal's
@@ -42,7 +42,7 @@ Status = Literal["ok", "error", "cancelled"]
 # What an error type or a provider's code looks like. Anything else (a sentence, a message that could quote
 # the input) is not copied into error_type: it goes in error_message.
 _CODE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-MESSAGE_LIMIT = 500  # characters of an error message kept on a record
+MESSAGE_LIMIT = 2000  # characters of an error message kept on a record
 # A URL's query and fragment, taken out of a message: a key can be sent there (Google's ?key=...).
 _URL_QUERY = re.compile(r"(https?://[^\s?#'\"<>]*)[?#][^\s'\"<>]*")
 
@@ -56,7 +56,7 @@ class Record:
     request_id: str | None = None  # the provider's id for this call: how the bill is matched
     status: Status | None = None  # None on a "start" record
     error_type: str | None = None  # the exception's class name or the provider's error code: always a code
-    error_message: str | None = None  # what the error said (see error_message()), cut to 500 characters
+    error_message: str | None = None  # what the error said (see error_message()), cut to 2,000 characters
     started_at: float | None = None  # unix seconds
     duration_s: float | None = None
     # Usage as the provider reports it: input_tokens, output_tokens, cached_input_tokens, cache_write_input_tokens,
@@ -173,7 +173,7 @@ def cancelled(error: BaseException | None) -> bool:
 
 def error_message(source: object) -> str | None:
     """Why a call failed, in words, from what a wrapper has: an exception, or the body of an error answer.
-    Cut to 500 characters, whitespace collapsed, a URL's query taken out; None when there is nothing useful.
+    Cut to 2,000 characters, whitespace collapsed, a URL's query taken out; None when there is nothing useful.
     Never raises.
 
     - An exception: the provider's own message when the SDK kept the answer (openai's `.body`, google's

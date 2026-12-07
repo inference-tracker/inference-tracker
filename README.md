@@ -305,7 +305,7 @@ request id.
 
 Each record has: provider, model, the provider's request id, status, error type (the error's class
 name or the provider's code, always a code) and error message (why the call failed, as the provider
-or the exception said it, cut to 500 characters; it may quote what the provider said), start time and duration, usage as the provider reports it, and the settings that
+or the exception said it, cut to 2,000 characters; it may quote what the provider said), start time and duration, usage as the provider reports it, and the settings that
 change the price (copied by name, never the whole input), with where the call was billed: a Google
 project, an Azure resource, or for a provider that bills by key (OpenAI), the key's hint, its first 8
 and last 4 characters, as the provider's own key list shows them; never the key. From the context: user, task, and the call
