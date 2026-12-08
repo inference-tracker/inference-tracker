@@ -199,7 +199,7 @@ git worktree add .inference-tracker/worktree -b inference-tracker/track origin/<
 
 Then follow [references/adding-tracking.md](references/adding-tracking.md). The change is small:
 
-- the library in each dependency list that a deployed process installs from: `inference-tracker>=0.12,<1` in
+- the library in each dependency list that a deployed process installs from: `inference-tracker>=0.13,<1` in
   Python, `"inference-tracker-node": "^0.1.0"` in Node;
 - one start-up line per process, naming the repo (in Node, before the AI SDKs are imported);
 - one `context` per place where work for a user starts (a request handler, a job, a webhook);

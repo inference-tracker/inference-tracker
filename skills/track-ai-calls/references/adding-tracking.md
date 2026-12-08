@@ -8,13 +8,13 @@ updating an older setup · the note for the next person · things that went wron
 Add the library to every dependency list a deployed process installs from: the repo's main one, and each
 app's own list (a fal app often installs from its own; in a monorepo, each deployed package's `package.json`).
 
-- Python: `inference-tracker>=0.12,<1`.
+- Python: `inference-tracker>=0.13,<1`.
 - Node: `"inference-tracker-node": "^0.1.0"`, with the repo's own package manager (`npm`, `pnpm`, `yarn`, as
   its lock file shows).
 
 Don't regenerate a lock file the team doesn't regenerate; add the one line the way the file already lists
 packages. A repo that pins every package exactly gets the latest version pinned the same way
-(`inference-tracker==0.12.0`, `"inference-tracker-node": "0.1.0"`); update its lock file only the way the team
+(`inference-tracker==0.13.0`, `"inference-tracker-node": "0.1.0"`); update its lock file only the way the team
 does (the same tool and command).
 
 ## The start-up line
@@ -123,7 +123,7 @@ library with every call recorded exactly as before. Recognise it by what sends t
 
 The move:
 
-1. Pin `inference-tracker>=0.12,<1` where the old version or the copy was.
+1. Pin `inference-tracker>=0.13,<1` where the old version or the copy was.
 2. Replace the old start-up with one `init("https://<key>@<host>", environment=..., repo="<owner>/<name>")`
    per process. The string replaces the old address, key and app name.
 3. Remove the wrappers around clients the library now records on its own. Keep the hand-added pieces the

@@ -17,7 +17,7 @@ Each provider has:
   wrap the client), the pieces added by hand, or **not yet** (see "A call nothing covers").
 - **`provider`:** the name used in `calls.json` and in records.
 
-Library pieces are those of `inference-tracker` 0.12 (Python) and `inference-tracker-node` 0.1 (Node). Check
+Library pieces are those of `inference-tracker` 0.13 (Python) and `inference-tracker-node` 0.1 (Node). Check
 the README of the version you install. The Node library watches HTTP requests, so it records a provider
 whichever package sends them (its SDK, the Vercel AI SDK, plain `fetch`).
 
