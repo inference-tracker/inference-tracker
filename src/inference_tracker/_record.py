@@ -1,6 +1,8 @@
 """One record per inference call: who it was for, what was called, and what it used.
 
-Never holds prompts, images, URLs or outputs. Cost is not here either: it comes from
+Doesn't take the call's whole input or output (prompts, images, URLs), only what says who, what and how
+much; a failed call's error message is kept as the provider wrote it, and may quote what was sent. Cost is
+not here either: it comes from
 the provider's bill, matched by request_id or split by the usage in `units`.
 
 A failed call carries its error twice: error_type, a code ("FalClientHTTPError", "http_400"), and

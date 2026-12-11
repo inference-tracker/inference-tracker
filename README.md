@@ -4,9 +4,10 @@ Per-user inference cost for AI apps.
 
 A small Python library that records each inference call (each call to an AI model) where the app
 makes it: who it was for, which provider and model, the provider's request id, and how long it
-took. The provider's bill says how much was spent; the record says who it was for. Prompts, images
-and outputs are never recorded. A failed call keeps its error message, which may quote what the
-provider said.
+took. The provider's bill says how much was spent; the record says who it was for. It reads what is
+useful for that, not the whole input or output: prompts, images and outputs aren't read for their own sake.
+A failed call keeps its error message, as the provider wrote it, which may quote what was sent (a refusal
+can repeat the prompt).
 
 Early work in progress. Python 3.10 or newer, no other packages needed.
 

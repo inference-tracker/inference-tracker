@@ -7,7 +7,8 @@ description: Add inference-tracker to one app, through a pull request, so every 
 
 **The goal:** for every AI call the app makes, know who it was for (user, task) and what it cost. The
 app records the "who" at the moment of the call. The cost comes later from the provider's bill, never
-from a price list. Prompts, images and outputs are never recorded.
+from a price list. Prompts, images and outputs aren't read for their own sake; a failed call keeps the
+provider's error message, which may quote what was sent.
 
 Read the library's README first, and each provider's current docs for anything below that touches
 them. Provider APIs change; this guide only tells you what to look for.
