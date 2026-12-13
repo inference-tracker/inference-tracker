@@ -278,7 +278,9 @@ that says it ended (`COMPLETED`, `FAILED`, `TIMED_OUT`, `CANCELLED`) is the "fin
 `delay_seconds` (in the queue) and `execution_seconds` (on a worker), and a failed job RunPod's error message.
 A job sent from another process and seen ended here gets its finish here, once, joined to its start by the job
 id. Jobs answered to a webhook: `inference_tracker.runpod.webhook(body)` in the handler. Inside the team's own
-worker, `with inference_tracker.runpod.inside(job):` makes the job the parent of the calls it makes. RunPod's
+worker, `with inference_tracker.runpod.inside(job):` makes the job the parent of the calls it makes;
+`inside(job, end=True)` also records the job's end there, for jobs whose sender never asks how they ended (it
+sends to `/run` and the worker saves the result itself): without an end, a job's share of the bill is a guess. RunPod's
 OpenAI-compatible route (an OpenAI client with `base_url="https://api.runpod.ai/v2/<endpoint id>/openai/v1"`) is
 recorded as provider `runpod`, with the model as sent, its tokens, and the endpoint id in the settings. Calls to
 a pod's own address (`<pod>-<port>.proxy.runpod.net`) aren't recorded.

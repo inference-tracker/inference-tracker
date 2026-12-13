@@ -174,8 +174,8 @@ library in the worker.
   - results sent to a webhook (`"webhook"` in the body): `inference_tracker.runpod.webhook(body)` in the handler;
   - inside the team's own worker, so the calls it makes have the job as parent: wrap the handler's work in
     `with inference_tracker.runpod.inside(job):`;
-  - a job whose end no tracked process sees (only the worker knows it): record the end there with the general
-    call and the job id.
+  - a job whose end no tracked process sees (sent to `/run`, never asked after; the worker saves the result
+    itself): `with inference_tracker.runpod.inside(job, end=True):` in the worker records its end.
 - **Library (Node):** not yet.
 - **`provider`:** `runpod`.
 

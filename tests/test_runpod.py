@@ -254,6 +254,23 @@ def test_webhook_finishes_a_job_sent_here_or_elsewhere(rp, sent):
     assert tracked.webhook("not a body") is None
 
 
+def test_inside_with_end_records_the_job_s_end_in_the_worker(sent, monkeypatch):
+    monkeypatch.setenv("RUNPOD_ENDPOINT_ID", ENDPOINT)
+    with tracked.inside({"id": "job-1", "input": {}}, end=True):
+        pass
+    with pytest.raises(ValueError):
+        with tracked.inside({"id": "job-2", "input": {}}, end=True):
+            raise ValueError("bad   input")
+    with tracked.inside({"id": "job-3"}):  # without end: nothing
+        pass
+    assert phases(sent) == [
+        ("finish", ENDPOINT, "job-1", "ok", None),
+        ("finish", ENDPOINT, "job-2", "error", "ValueError"),
+    ]
+    assert sent[1].error_message == "bad input"
+    assert sent[0].started_at is not None and "execution_seconds" in sent[0].units
+
+
 def test_inside_makes_the_job_the_parent():
     with tracked.inside({"id": "job-9", "input": {}}) as ctx:
         assert (ctx.parent_provider, ctx.parent_request_id) == ("runpod", "job-9")

@@ -43,7 +43,8 @@ The model is the endpoint id. Health, purge-queue, retry and other paths pass th
 never changed, and tracking never raises: a problem in it is logged and the call goes on.
 
 Code running inside a RunPod worker that makes AI calls of its own: inside(job) makes the job the worker is serving
-the parent of every tracked call in the block.
+the parent of every tracked call in the block; inside(job, end=True) also records the job's end there, for jobs whose
+sender never asks how they ended.
 
 The runpod package's asyncio client (runpod.AsyncioEndpoint) uses aiohttp, watched like the others. RunPod's
 OpenAI-compatible route (/v2/<endpoint>/openai/v1, vLLM workers) is recorded by the openai module, as provider
@@ -54,6 +55,7 @@ OpenAI-compatible route (/v2/<endpoint>/openai/v1, vLLM workers) is recorded by 
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 import time
@@ -64,7 +66,7 @@ from typing import Any
 
 from . import _attach, _client, _http
 from ._context import Context, context, current
-from ._record import Record, cancelled, error_message
+from ._record import Record, cancelled, error_message, error_name
 
 logger = logging.getLogger("inference_tracker")
 
@@ -102,22 +104,61 @@ def track_http(client: Any) -> Any:
 
 
 @contextmanager
-def inside(job: Any = None) -> Generator[Context, None, None]:
+def inside(job: Any = None, *, end: bool = False) -> Generator[Context, None, None]:
     """In a RunPod worker's handler: every tracked call in the block gets the job being served as its parent.
 
         def handler(job):
-            with inference_tracker.runpod.inside(job):
+            with inference_tracker.runpod.inside(job, end=True):
                 ...
 
     `job` is the job RunPod hands the handler ({"id": ..., "input": ...}) or its id. Without an id, the block runs
-    as if inside() weren't there."""
+    as if inside() weren't there.
+
+    end=True also records the job's end when the block ends: a "finish" with the job id, the endpoint id
+    (RUNPOD_ENDPOINT_ID, which RunPod sets in its workers) and the block's time as execution_seconds; failed, with
+    the exception's class name and message, when the block raises. For jobs whose sender never asks how they
+    ended (it sends to /run and the worker saves the result itself): without an end, a job can't be given its
+    share of the endpoint's bill."""
     job_id = job.get("id") if isinstance(job, Mapping) else job
     if not isinstance(job_id, str) or not job_id:
         logger.debug("inference_tracker: no RunPod job id, so calls in this block get no parent")
         yield current()
         return
+    started = (time.time(), time.monotonic())
     with context(parent_provider=PROVIDER, parent_request_id=job_id) as ctx:
-        yield ctx
+        try:
+            yield ctx
+        except BaseException as e:
+            if end:
+                _worker_end(job_id, started, e)
+            raise
+    if end:
+        _worker_end(job_id, started, None)
+
+
+def _worker_end(job_id: str, started: tuple[float, float], error: BaseException | None) -> None:
+    try:
+        if not _client.active():
+            return
+        seconds = round(time.monotonic() - started[1], 3)
+        stopped = error is not None and cancelled(error)
+        error_type = None if error is None else "cancelled" if stopped else error_name(error)
+        _client.record(
+            Record.new(
+                PROVIDER,
+                os.environ.get("RUNPOD_ENDPOINT_ID") or None,
+                phase="finish",
+                request_id=job_id,
+                status="error" if error_type else "ok",
+                error_type=error_type,
+                error_message=error_message(error) if error is not None and not stopped else None,
+                started_at=round(started[0], 3),  # when the worker took the job; the sender's start is earlier
+                duration_s=seconds,
+                units={"execution_seconds": seconds},
+            )
+        )
+    except Exception:
+        logger.exception("inference_tracker: could not record a RunPod job's end")
 
 
 def webhook(body: Any, *, model: str | None = None) -> Record | None:
