@@ -26,7 +26,7 @@ inference_tracker.init("https://<key>@<host>", environment="prod", repo="acme/ph
 ```
 
 That's all: `init()` attaches to the SDKs the app uses (openai, google-genai, LiteLLM, fal_client, and
-plain `httpx` and `requests` sessions to fal, eachlabs, Pruna, Modal and OpenAI), so every client is tracked,
+plain `httpx` and `requests` sessions to fal, eachlabs, Pruna, Modal, RunPod and OpenAI), so every client is tracked,
 wherever and whenever it's made. Nothing to wrap.
 
 The key can only send records, so it may be written in the code of a private repo. Set
@@ -265,6 +265,20 @@ http = inference_tracker.modal.track_http(httpx.Client(), apps=["video-app"])  #
 Inside a Modal function, `with inference_tracker.modal.inside():` makes the call the function is serving
 the parent of every tracked call in the block, like `fal.inside(self)`.
 
+## RunPod
+
+Calls to RunPod serverless endpoints (`api.runpod.ai/v2/<endpoint id>/...`) are recorded by `init()`, made with
+the `runpod` package (`Endpoint.run`, `run_sync`, `Job.status`, `output`, `cancel`) or over plain HTTP; a session
+can also be watched on its own with `inference_tracker.runpod.track_http(http)`.
+
+A job sent to `/run` is a "start" with RunPod's job id, and the `/status` (or `/status-sync`, `/stream`) answer
+that says it ended (`COMPLETED`, `FAILED`, `TIMED_OUT`, `CANCELLED`) is the "finish"; `/cancel` finishes it too. A
+`/runsync` answered with the result is one record. The model is the endpoint id. The finish keeps the job's
+`delay_seconds` (in the queue) and `execution_seconds` (on a worker), and a failed job RunPod's error message.
+Jobs answered to a webhook: `inference_tracker.runpod.webhook(body)` in the handler. Inside the team's own
+worker, `with inference_tracker.runpod.inside(job):` makes the job the parent of the calls it makes. The
+`runpod` package's asyncio client uses aiohttp, which isn't watched: use `httpx.AsyncClient` there.
+
 ## Pruna
 
 For calls to Pruna's API (`api.pruna.ai`) over plain HTTP, or with Pruna's `pruna_client`:
@@ -320,7 +334,7 @@ call, and billing it. So that isn't recorded as a failure:
 
 - A call recorded in one record (OpenAI, Google, LiteLLM, `fal.run`, Modal's `remote()`) gets status
   `cancelled`, with the error's class name as error type.
-- A call with a "start" and a "finish" (fal's queue, Veo, Modal's `spawn()`, Pruna) gets no finish: the
+- A call with a "start" and a "finish" (fal's queue, Veo, Modal's `spawn()`, Pruna, RunPod's `/run`) gets no finish: the
   start stays open, and a later result fetch or webhook finishes it.
 
 ## If sending fails

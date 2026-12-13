@@ -7,7 +7,7 @@ import re
 import inference_tracker
 
 SKILL = pathlib.Path(__file__).parent.parent / "skills" / "track-ai-calls"
-PROVIDERS = ("eachlabs", "fal", "google", "litellm", "modal", "openai", "pruna")
+PROVIDERS = ("eachlabs", "fal", "google", "litellm", "modal", "openai", "pruna", "runpod")
 
 
 def test_every_provider_module_is_in_the_list():

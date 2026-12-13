@@ -123,8 +123,8 @@ second a machine is on, even with no call running, so list each one even when no
 For each: its name, the hardware, the minimum and maximum machines, what calls it, and the calls it makes to
 others (rows "inside another call").
 
-Only fal and Modal have their own section below. A model on RunPod, Kubernetes (GKE) or bare VMs: list it
-with `kind: machine` and `tracked: no_library_yet`, without asking: its machine time can't be recorded yet.
+fal, Modal and RunPod have their own section below. A model on Kubernetes (GKE) or bare VMs: list it with
+`kind: machine` and `tracked: no_library_yet`, without asking: its machine time can't be recorded yet.
 The AI calls its own code makes (a Python worker calling OpenAI, say) are recorded like any other: start the
 library in the worker.
 
@@ -160,9 +160,24 @@ library in the worker.
     id: it is the id `spawn()` returned, so the two records make one call.
 - **`provider`:** `modal`.
 
-### RunPod, Replicate, Baseten
-- **Find:** `runpod`, `api.runpod.ai`; `replicate`, `api.replicate.com`; `baseten`, `.baseten.co`. Their
-  deploy scripts and config files.
+### RunPod
+- **Find:** `runpod` (`runpod.Endpoint(`, `.run(`, `.run_sync(`, `AsyncioEndpoint`), `api.runpod.ai/v2/<id>/run`,
+  `/runsync`, `/status/`; the team's workers (`runpod.serverless.start({"handler": ...})`, a Dockerfile with
+  `runpod`); `RUNPOD_API_KEY`, endpoint ids in settings. A worker is a machine (list it); the code that sends it
+  jobs makes the calls.
+- **Library (Python), from 0.14:** `init()`: jobs sent with the `runpod` package or over `httpx` / `requests`, start and
+  finish, with the endpoint id as model and the job id as request id. By hand:
+  - results sent to a webhook (`"webhook"` in the body): `inference_tracker.runpod.webhook(body)` in the handler;
+  - inside the team's own worker, so the calls it makes have the job as parent: wrap the handler's work in
+    `with inference_tracker.runpod.inside(job):`;
+  - `runpod.AsyncioEndpoint` (aiohttp) isn't seen: record it with the general call, or send with `httpx`.
+  - A job whose status is asked in another process than the one that sent it gets no finish there: record the
+    end where it's known, with the general call and the job id.
+- **Library (Node):** not yet.
+- **`provider`:** `runpod`.
+
+### Replicate, Baseten
+- **Find:** `replicate`, `api.replicate.com`; `baseten`, `.baseten.co`. Their deploy scripts and config files.
 - **Library:** not yet.
 
 ### eachlabs, Pruna
