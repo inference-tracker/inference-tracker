@@ -1,7 +1,9 @@
 """Tracks calls made with the openai package, sync or async: OpenAI's own API, Azure (AzureOpenAI, or
 OpenAI with an Azure base_url, as Azure AI Foundry suggests), and Vertex AI's OpenAI-compatible endpoint
 (an OpenAI client whose base_url is https://aiplatform.googleapis.com/v1beta1/projects/<p>/locations/<l>/
-endpoints/openapi, or the same on a regional <region>-aiplatform.googleapis.com host).
+endpoints/openapi, or the same on a regional <region>-aiplatform.googleapis.com host), and a RunPod serverless
+endpoint's OpenAI-compatible route (base_url https://api.runpod.ai/v2/<endpoint id>/openai/v1: provider "runpod",
+the model as sent, the endpoint id in the settings as runpod_endpoint).
 
     from openai import OpenAI
     import inference_tracker
@@ -69,6 +71,9 @@ logger = logging.getLogger("inference_tracker")
 OPENAI = "openai"
 AZURE = "azure.ai.openai"
 VERTEX = "gcp.vertex_ai"  # the same name google.py uses: one bill, one provider
+RUNPOD = "runpod"  # a RunPod serverless endpoint's OpenAI-compatible route (vLLM workers)
+RUNPOD_HOST = "api.runpod.ai"
+_RUNPOD_ROUTE = re.compile(r"^/v2/(?P<endpoint>[^/]+)/openai(?P<rest>/.*)?$")
 
 # Calls that also have with_raw_response / with_streaming_response versions tracked here.
 _CREATES = (
@@ -486,6 +491,9 @@ def _where(client: Any) -> _Where:
         if host == "aiplatform.googleapis.com" or host.endswith("-aiplatform.googleapis.com"):
             found = re.search(r"/projects/([^/]+)/locations/([^/]+)", url.path)
             return _Where(VERTEX, {"gcp_project": found[1], "gcp_location": found[2]} if found else {})
+        if host == RUNPOD_HOST:
+            found = _RUNPOD_ROUTE.match(url.path)
+            return _Where(RUNPOD, {"runpod_endpoint": found["endpoint"]} if found else {})
         if "azure" in type(client).__name__.lower() or host.endswith(".azure.com"):
             resource = host.split(".")[0]
             return _Where(AZURE, {"azure_resource": resource} if resource else {})
@@ -725,6 +733,9 @@ def _http_where(ex: Any) -> _Where:
         host = (ex.host or "").lower()
         if host.endswith(AZURE_HOSTS):
             return _Where(AZURE, {"azure_resource": host.split(".")[0]})
+        if host == RUNPOD_HOST:
+            found = _RUNPOD_ROUTE.match(ex.path)
+            return _Where(RUNPOD, {"runpod_endpoint": found["endpoint"]} if found else {})
         hint = key_hint(ex.request_headers.get("authorization"))
     except Exception:
         hint = None
@@ -735,7 +746,7 @@ class _HttpWatcher:
     name = "openai"
 
     def accepts(self, host: str) -> bool:
-        return host in HOSTS or host.endswith(".api.openai.com") or host.endswith(AZURE_HOSTS)
+        return host in HOSTS or host.endswith(".api.openai.com") or host.endswith(AZURE_HOSTS) or host == RUNPOD_HOST
 
     def wants_body(self, ex: Any) -> bool:
         return self._path(ex) is not False and not _streamed(ex)
@@ -781,7 +792,13 @@ class _HttpWatcher:
                 return False
             if (ex.host or "").lower().endswith(AZURE_HOSTS):
                 return _raw_route(ex.path, _Where(AZURE))
-            parts = [p for p in ex.path.split("/") if p]
+            path = ex.path
+            if (ex.host or "").lower() == RUNPOD_HOST:  # only the OpenAI-compatible route; jobs are runpod.py's
+                found = _RUNPOD_ROUTE.match(path)
+                if found is None:
+                    return False
+                path = found["rest"] or ""
+            parts = [p for p in path.split("/") if p]
             if parts and parts[0].startswith("v") and parts[0][1:].isdigit():
                 parts = parts[1:]
             if not parts or parts[0] in _NOT_CALLS or parts[-1] == "cancel":

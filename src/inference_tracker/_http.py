@@ -1,6 +1,6 @@
 """Sees the answers an HTTP client gets, without changing them: for apps that call a provider over plain HTTP.
 
-    _http.watch(session, watcher)   # an httpx.Client, httpx.AsyncClient or requests.Session
+    _http.watch(session, watcher)   # an httpx.Client, httpx.AsyncClient, requests.Session or aiohttp.ClientSession
 
 The watcher's hooks are added to the session itself (httpx's event_hooks, requests' hooks), so the app keeps
 its own session object, of its own type, and every request made with it is seen: including those made by
@@ -14,6 +14,11 @@ a hook read it: what the app reads afterwards is the same bytes. An error while 
 A request that gets no answer at all (a timeout, a refused connection, the app cancelling it) raises in the
 session's send(), which no hook sees: send() is wrapped on the session object itself, so the watcher's
 failed() hears of it, and the error is raised as it was.
+
+aiohttp has no hooks that can be added to a session once it's made: its ClientSession's request method is
+wrapped once, on the class, and does nothing for a session no watcher was given. A watched session's answer
+body is read (when the watcher asks) the way aiohttp keeps it, so the app's own read() / json() gives the same
+bytes.
 
 Without an active client (init() not called, or without a key) the hooks return at once: nothing is read.
 """
@@ -96,6 +101,8 @@ class Watcher(Protocol):
 def watch(session: Any, watcher: Watcher) -> bool:
     """Adds the watcher's hooks to the session. False when it isn't a session this knows how to watch."""
     try:
+        if _is_aiohttp(session):
+            return _watch_aiohttp(session, watcher)
         if isinstance(getattr(session, "event_hooks", None), Mapping):
             watched = _watch_httpx(session, watcher)
         elif isinstance(getattr(session, "hooks", None), dict) and hasattr(session, "mount"):
@@ -276,7 +283,11 @@ def _watch_requests(session: Any, watcher: Watcher) -> bool:
     def on_response(response: Any, *args: Any, **kwargs: Any) -> None:
         try:
             request = response.request
-            if not _client.active() or _bypass.on() or not watcher.accepts((urlsplit(request.url).hostname or "").lower()):
+            if (
+                not _client.active()
+                or _bypass.on()
+                or not watcher.accepts((urlsplit(request.url).hostname or "").lower())
+            ):
                 return None
             elapsed = response.elapsed.total_seconds()  # requests times until the headers came
             ex = Exchange(request, response, request.url, (time.time() - elapsed, time.monotonic() - elapsed), elapsed)
@@ -323,3 +334,120 @@ def header_number(headers: Mapping[str, str], name: str) -> float | None:
         return float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+# --- aiohttp ------------------------------------------------------------------------------------------------
+
+_AIOHTTP_WATCHERS = "_inference_tracker_watchers"
+# Called with a session on its first request, before it's watched (the tracking attached at init() gives it
+# every watcher there). None when nothing is attached.
+aiohttp_first_use: Any = None
+
+
+def _is_aiohttp(session: Any) -> bool:
+    return any(c.__module__.startswith("aiohttp") and c.__name__ == "ClientSession" for c in type(session).__mro__)
+
+
+def _watch_aiohttp(session: Any, watcher: Watcher) -> bool:
+    _patch_aiohttp(type(session))
+    watchers = session.__dict__.setdefault(_AIOHTTP_WATCHERS, [])  # not setattr: aiohttp warns on new attributes
+    if all(w.name != watcher.name for w in watchers):
+        watchers.append(watcher)
+    return True
+
+
+class _AioRequest:
+    """What an Exchange reads of an aiohttp request: its method, headers and JSON or bytes body."""
+
+    def __init__(self, method: str, headers: Mapping[str, str], content: Any):
+        self.method = method
+        self.headers = headers
+        self.content = content
+
+
+class _Headers(dict):
+    def get(self, key: Any, default: Any = None) -> Any:
+        return super().get(str(key).lower(), default)
+
+
+def _aio_request(session: Any, method: str, url: str, kwargs: dict[str, Any]) -> _AioRequest:
+    headers = _Headers()
+    for source in (getattr(session, "headers", None), kwargs.get("headers")):
+        try:
+            for k, v in (source or {}).items():
+                headers[str(k).lower()] = str(v)
+        except Exception:
+            pass
+    content = kwargs.get("data")
+    if kwargs.get("json") is not None:
+        try:
+            content = json.dumps(kwargs["json"])
+        except Exception:
+            content = None
+    return _AioRequest(str(method).upper(), headers, content if isinstance(content, (bytes, str)) else None)
+
+
+class _AioResponse:
+    def __init__(self, response: Any):
+        self.status_code = response.status
+        self.headers = response.headers
+
+
+def _patch_aiohttp(cls: type) -> None:
+    import aiohttp
+
+    base = aiohttp.ClientSession
+    original = base.__dict__.get("_request")
+    if original is None or getattr(original, "_inference_tracker", False):
+        return
+
+    async def _request(self: Any, method: str, str_or_url: Any, *args: Any, **kwargs: Any) -> Any:
+        watchers = None
+        try:
+            if _client.active() and not _bypass.on():
+                if aiohttp_first_use is not None and _AIOHTTP_WATCHERS not in self.__dict__:
+                    aiohttp_first_use(self)
+                listed = self.__dict__.get(_AIOHTTP_WATCHERS)
+                if listed:
+                    url = str(str_or_url)
+                    host = (urlsplit(url).hostname or "").lower()
+                    watchers = [w for w in listed if w.accepts(host)] or None
+        except Exception:
+            logger.exception("inference_tracker: could not look at an aiohttp request")
+        if watchers is None:
+            return await original(self, method, str_or_url, *args, **kwargs)
+        started = (time.time(), time.monotonic())
+        request = None
+        try:
+            request = _aio_request(self, method, url, kwargs)
+        except Exception:
+            logger.exception("inference_tracker: could not read an aiohttp request")
+        try:
+            response = await original(self, method, str_or_url, *args, **kwargs)
+        except BaseException as e:
+            if request is not None:
+                for w in watchers:
+                    try:
+                        w.failed(Exchange(request, None, url, started, time.monotonic() - started[1], e))
+                    except Exception:
+                        logger.exception("inference_tracker: tracking a failed HTTP call failed")
+            raise
+        if request is None:
+            return response
+        for w in watchers:
+            try:
+                ex = Exchange(
+                    request, _AioResponse(response), str(response.url), started, time.monotonic() - started[1]
+                )
+                wanted = w.wants_body(ex)
+            except Exception:
+                logger.exception("inference_tracker: could not read an HTTP answer")
+                continue
+            if wanted:
+                _read(ex, await response.read())  # kept by aiohttp: the app's own read gets the same bytes
+            _seen(w, ex)
+        return response
+
+    _request._inference_tracker = True  # type: ignore[attr-defined]
+    _request.__wrapped__ = original  # type: ignore[attr-defined]
+    base._request = _request  # type: ignore[method-assign]

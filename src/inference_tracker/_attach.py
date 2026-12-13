@@ -4,10 +4,10 @@ it's made: nothing to wrap, and a call added later is recorded without anyone re
 - openai (OpenAI, AsyncOpenAI and the Azure ones) and google-genai (genai.Client): the client's attributes that
   lead to inference calls (client.chat, client.models...) are looked up through the same wrappers track() uses.
   Clients made by LiteLLM are left alone: LiteLLM's own callback records those calls.
-- Plain HTTP (httpx.Client, httpx.AsyncClient, requests.Session): each session is watched on its first request
-  for the providers tracked over HTTP: fal (fal_client's own session included), eachlabs, Pruna, Modal web
-  endpoints, RunPod serverless endpoints (the runpod package's session included), and OpenAI's API called
-  without the openai package. Other hosts pass through unseen.
+- Plain HTTP (httpx.Client, httpx.AsyncClient, requests.Session, aiohttp.ClientSession): each session is watched on
+  its first request for the providers tracked over HTTP: fal (fal_client's own session included), eachlabs,
+  Pruna, Modal web endpoints, RunPod serverless endpoints (the runpod package's sessions included), and OpenAI's
+  API called without the openai package. Other hosts pass through unseen.
 - LiteLLM: its callback is added (litellm.track()).
 
 A package imported after init() is attached to when it's imported. Only the class is changed, in memory: the app's
@@ -78,6 +78,17 @@ def _requests() -> None:
     _sessions(sessions.Session, "send", is_async=False)
 
 
+def _aiohttp() -> None:
+    import aiohttp
+
+    def first_use(session: Any) -> None:
+        if _on and _client.active() and not session.__dict__.get(_WATCHED, False):
+            _watch(session)
+
+    _http._patch_aiohttp(aiohttp.ClientSession)
+    _http.aiohttp_first_use = first_use
+
+
 def _litellm() -> None:
     from . import litellm
 
@@ -90,6 +101,7 @@ TARGETS: dict[str, Callable[[], None]] = {
     "google.genai": _google,
     "httpx": _httpx,
     "requests": _requests,
+    "aiohttp": _aiohttp,
     "litellm": _litellm,
 }
 

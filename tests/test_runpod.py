@@ -94,6 +94,7 @@ def rp():
 @pytest.fixture(autouse=True)
 def no_open_jobs():
     tracked._open.clear()
+    tracked._ended.clear()
 
 
 @pytest.fixture
@@ -211,9 +212,24 @@ def test_a_status_from_another_session_finishes_it_and_other_calls_pass_unseen(r
     rp.statuses = [DONE]
     job = a.post(f"{BASE}/run", json=BODY).json()["id"]
     b.get(f"{BASE}/health")
-    b.get(f"{BASE}/status/not-sent-here")  # not sent from this process: finishes nothing
     b.get(f"{BASE}/stream/{job}")
+    b.get(f"{BASE}/status/{job}")  # asked again after it ended: nothing more
     assert phases(sent) == [("start", ENDPOINT, "job-1", None, None), ("finish", ENDPOINT, "job-1", "ok", None)]
+
+
+def test_a_job_sent_elsewhere_and_seen_ended_here_gets_one_finish(rp, sent):
+    http = track_http(httpx.Client(transport=httpx.MockTransport(rp.httpx)))
+    rp.statuses = [{"status": "IN_PROGRESS"}, DONE]
+    with context(user_id="u1"):
+        for _ in range(3):  # running, ended, asked again
+            http.get(f"{BASE}/status/job-from-a-worker")
+        http.post(f"{BASE}/cancel/other-job")
+    assert phases(sent) == [
+        ("finish", ENDPOINT, "job-from-a-worker", "ok", None),
+        ("finish", ENDPOINT, "other-job", "error", "cancelled"),
+    ]
+    assert sent[0].user_id == "u1" and sent[0].units == {"delay_seconds": 0.824, "execution_seconds": 3.391}
+    assert sent[0].started_at is not None and sent[1].started_at is None
 
 
 def test_webhook_finishes_a_job_sent_here_or_elsewhere(rp, sent):
@@ -275,3 +291,137 @@ def test_the_runpod_package_s_session_is_watched_after_init_with_nothing_wrapped
         assert RunpodLikeClient(rp).run_and_wait({"prompt": "my kid"}) == DONE["output"]
     assert phases(sent) == [("start", ENDPOINT, "job-1", None, None), ("finish", ENDPOINT, "job-1", "ok", None)]
     assert sent[1].user_id == "u1"
+
+
+# --- aiohttp (the runpod package's AsyncioEndpoint) --------------------------------------------------------
+
+
+class Resolver:
+    """Sends api.runpod.ai to a local server: plain http on a local port, nothing leaves the machine."""
+
+    def __init__(self, port):
+        self.port = port
+
+    async def resolve(self, host, port=0, family=0):
+        import socket
+
+        return [
+            {"hostname": host, "host": "127.0.0.1", "port": self.port, "family": socket.AF_INET, "proto": 0, "flags": 0}
+        ]
+
+    async def close(self):
+        pass
+
+
+async def local_runpod(fake):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    async def handle(request):
+        status, body = fake.answer(request.method, str(request.url), await request.read())
+        return web.json_response(body, status=status)
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handle)
+    server = TestServer(app)
+    await server.start_server()
+    return server
+
+
+def aiohttp_session(server, **kwargs):
+    import aiohttp
+
+    return aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=Resolver(server.port)), **kwargs)
+
+
+def test_an_aiohttp_session_is_watched_like_the_others(rp, sent):
+    pytest.importorskip("aiohttp")
+    base = "http://api.runpod.ai:{}/v2/" + ENDPOINT
+
+    async def main():
+        server = await local_runpod(rp)
+        url = base.format(server.port)
+        try:
+            async with track_http(aiohttp_session(server)) as http:
+                with context(user_id="u1"):
+                    async with http.post(f"{url}/run", json=BODY) as r:
+                        job = (await r.json())["id"]
+                    while True:
+                        r = await http.get(f"{url}/status/{job}")  # read the way AsyncioEndpoint reads it
+                        state = await r.json()
+                        if state["status"] in tracked.ENDED:
+                            return state
+        finally:
+            await server.close()
+
+    assert asyncio.run(main())["output"] == DONE["output"]  # the app reads RunPod's answer, unchanged
+    assert phases(sent) == [("start", ENDPOINT, "job-1", None, None), ("finish", ENDPOINT, "job-1", "ok", None)]
+    assert sent[1].user_id == "u1" and sent[1].units["execution_seconds"] == 3.391
+
+
+def test_an_aiohttp_session_nobody_wrapped_is_watched_after_init_and_failures_are_seen(rp, sent):
+    aiohttp = pytest.importorskip("aiohttp")
+    _attach.attach()
+    rp.runsync = {"status": "FAILED", "error": "boom"}
+
+    async def main():
+        server = await local_runpod(rp)
+        url = f"http://api.runpod.ai:{server.port}/v2/{ENDPOINT}"
+        try:
+            async with aiohttp_session(server) as http:
+                async with http.post(f"{url}/runsync", json=BODY) as r:
+                    await r.json()
+                async with http.get(f"http://example.com:{server.port}/other") as r:  # other hosts: unseen
+                    await r.read()
+            closed = aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=Resolver(1)))  # nothing listens
+            async with closed as http:
+                with pytest.raises(aiohttp.ClientConnectorError):
+                    await http.post(f"http://api.runpod.ai:1/v2/{ENDPOINT}/run", json=BODY)
+        finally:
+            await server.close()
+
+    asyncio.run(main())
+    assert phases(sent) == [
+        ("call", ENDPOINT, "sync-job-1", "error", "failed"),
+        ("call", ENDPOINT, None, "error", "ClientConnectorError"),
+    ]
+    assert sent[0].error_message == "boom"
+
+
+# --- the OpenAI-compatible route (vLLM workers) -----------------------------------------------------------
+
+CHAT = {
+    "id": "chatcmpl-rp1",
+    "object": "chat.completion",
+    "created": 1,
+    "model": "acme/llm-8b",
+    "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+    "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+}
+
+
+def test_the_openai_compatible_route_is_a_runpod_call_with_the_endpoint(sent):
+    openai = pytest.importorskip("openai")
+    _attach.attach()
+    seen = []
+
+    def server(request):
+        seen.append(request.url.path)
+        return httpx.Response(200, json=CHAT)
+
+    client = openai.OpenAI(
+        base_url=f"https://api.runpod.ai/v2/{ENDPOINT}/openai/v1",
+        api_key="rpa_test",
+        http_client=httpx.Client(transport=httpx.MockTransport(server)),
+    )
+    with context(user_id="u1"):
+        client.chat.completions.create(model="acme/llm-8b", messages=[{"role": "user", "content": "hi"}])
+    plain = httpx.Client(transport=httpx.MockTransport(server))
+    plain.post(
+        f"https://api.runpod.ai/v2/{ENDPOINT}/openai/v1/chat/completions", json={"model": "acme/llm-8b", "messages": []}
+    )
+    assert seen == [f"/v2/{ENDPOINT}/openai/v1/chat/completions"] * 2
+    assert [(r.provider, r.phase, r.model, r.request_id, r.settings.get("runpod_endpoint")) for r in sent] == [
+        ("runpod", "call", "acme/llm-8b", "chatcmpl-rp1", ENDPOINT)
+    ] * 2
+    assert sent[0].user_id == "u1" and sent[0].units["input_tokens"] == 12

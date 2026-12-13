@@ -29,8 +29,10 @@ What is recorded:
 - a /run or /runsync RunPod refused (an error answer): one "call" record with "http_<status>" and its message; one
   that got no answer (a timeout, a broken connection): one "call" record with the exception's class name
   ("cancelled" when the app cancelled it). It may have run: RunPod warns that sending it again can bill twice.
-- A status asked in a process that didn't send the job (a webhook, a worker, another server) finishes nothing.
-  Jobs answered to a webhook aren't seen ending here: finish them with webhook(body).
+- A job sent from another process (another server, a worker, a scheduled task) and seen ended here, by its status
+  or a cancel: a "finish" record of its own, once, which the server joins to the start by the job id. It carries
+  this process's context (user, task) when there is one.
+- Jobs answered to a webhook aren't seen ending: finish them with webhook(body).
 
 Units on the finish: delay_seconds and execution_seconds, from RunPod's delayTime and executionTime. RunPod bills an
 endpoint's workers by the second, by the hour per endpoint; the server shares an hour's bill over the jobs that
@@ -43,8 +45,10 @@ never changed, and tracking never raises: a problem in it is logged and the call
 Code running inside a RunPod worker that makes AI calls of its own: inside(job) makes the job the worker is serving
 the parent of every tracked call in the block.
 
-The runpod package's asyncio client (runpod.AsyncioEndpoint) uses aiohttp, which isn't watched: its calls aren't
-recorded. Use httpx.AsyncClient there.
+The runpod package's asyncio client (runpod.AsyncioEndpoint) uses aiohttp, watched like the others. RunPod's
+OpenAI-compatible route (/v2/<endpoint>/openai/v1, vLLM workers) is recorded by the openai module, as provider
+"runpod" with the endpoint id in the settings. Pods aren't serverless endpoints: calls to a pod's own address
+(<pod>-<port>.proxy.runpod.net) aren't recorded.
 """
 
 from __future__ import annotations
@@ -79,10 +83,13 @@ _PATH = re.compile(
 
 _open: OrderedDict[str, _Call] = OrderedDict()
 _open_lock = threading.Lock()
+# Jobs whose end this process has recorded, so asking again after the end records nothing more.
+_ended: OrderedDict[str, None] = OrderedDict()
 
 
 def track_http(client: Any) -> Any:
-    """Watches an httpx.Client, httpx.AsyncClient or requests.Session for calls to RunPod serverless endpoints, and
+    """Watches an httpx.Client, httpx.AsyncClient, requests.Session or aiohttp.ClientSession for calls to RunPod
+    serverless endpoints, and
     returns the same client. After init(), sessions are watched without it. See the module docstring."""
     try:
         watcher = _HttpWatcher()
@@ -128,6 +135,7 @@ def webhook(body: Any, *, model: str | None = None) -> Record | None:
         if call is not None:  # sent from this process: its start has the user, task and time
             call.finish(ENDED[status], _units(body), _message(body, status))
             return call.last
+        _ended_now(job_id)
         error_type = ENDED[status]
         record = Record.new(
             PROVIDER,
@@ -171,8 +179,7 @@ class _Call:
             return
         self.done = True
         start = self.record
-        with _open_lock:
-            _open.pop(start.request_id, None)
+        _ended_now(start.request_id)
         self.last = Record.new(
             PROVIDER,
             start.model,
@@ -232,7 +239,7 @@ class _HttpWatcher:
         op, _, job_id = _route(ex)
         if op in ("run", "runsync"):
             return True  # the job id is in it; a refused one says why
-        return op in ("status", "status-sync", "stream") and ex.ok and _peek(job_id) is not None
+        return op in ("status", "status-sync", "stream") and ex.ok and not _was_ended(job_id)
 
     def seen(self, ex: _http.Exchange) -> None:
         op, endpoint, job_id = _route(ex)
@@ -240,10 +247,10 @@ class _HttpWatcher:
             self._sent(ex, endpoint)
         elif op in ("status", "status-sync", "stream") and ex.ok and isinstance(ex.body, Mapping):
             status = ex.body.get("status")
-            if status in ENDED and (call := _peek(job_id)) is not None:
-                call.finish(ENDED[status], _units(ex.body), _message(ex.body, status))
-        elif op == "cancel" and ex.ok and (call := _peek(job_id)) is not None:
-            call.finish("cancelled", {})
+            if status in ENDED:
+                _ended_seen(endpoint, job_id, ENDED[status], _units(ex.body), _message(ex.body, status))
+        elif op == "cancel" and ex.ok:
+            _ended_seen(endpoint, job_id, "cancelled", {}, None)
 
     def failed(self, ex: _http.Exchange) -> None:
         op, endpoint, _ = _route(ex)
@@ -294,6 +301,49 @@ def _route(ex: _http.Exchange) -> tuple[str | None, str | None, str | None]:
     if ex.method != method or (op in ("run", "runsync")) == bool(match["id"]):
         return None, None, None
     return op, match["endpoint"], match["id"]
+
+
+def _ended_seen(
+    endpoint: str | None, job_id: Any, error_type: str | None, units: dict[str, float], message: str | None
+) -> None:
+    """A job seen ended: the finish of the call this process follows, or, for a job sent elsewhere (another
+    process, server or worker), a finish of its own that the server joins to the start by the job id. Once."""
+    if not isinstance(job_id, str) or not job_id or _was_ended(job_id):
+        return
+    call = _peek(job_id)
+    if call is not None:
+        call.finish(error_type, units, message)
+        return
+    _ended_now(job_id)
+    ran = units.get("delay_seconds", 0) + units.get("execution_seconds", 0)
+    _client.record(
+        Record.new(
+            PROVIDER,
+            endpoint,
+            phase="finish",
+            request_id=job_id,
+            status="error" if error_type else "ok",
+            error_type=error_type,
+            error_message=message if error_type and error_type != "cancelled" else None,
+            # When it was sent, at the latest: RunPod's queue and run time before now. The start, where it was
+            # recorded, is earlier and wins.
+            started_at=round(time.time() - ran, 3) if ran else None,
+            units=units,
+        )
+    )
+
+
+def _ended_now(job_id: Any) -> None:
+    with _open_lock:
+        _open.pop(job_id, None)
+        _ended[job_id] = None
+        while len(_ended) > MAX_OPEN:
+            _ended.popitem(last=False)
+
+
+def _was_ended(job_id: Any) -> bool:
+    with _open_lock:
+        return job_id in _ended
 
 
 def _peek(job_id: Any) -> _Call | None:

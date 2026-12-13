@@ -162,17 +162,20 @@ library in the worker.
 
 ### RunPod
 - **Find:** `runpod` (`runpod.Endpoint(`, `.run(`, `.run_sync(`, `AsyncioEndpoint`), `api.runpod.ai/v2/<id>/run`,
-  `/runsync`, `/status/`; the team's workers (`runpod.serverless.start({"handler": ...})`, a Dockerfile with
+  `/runsync`, `/status/`, an OpenAI client with `base_url` `api.runpod.ai/v2/<id>/openai/v1` (vLLM); the team's workers (`runpod.serverless.start({"handler": ...})`, a Dockerfile with
   `runpod`); `RUNPOD_API_KEY`, endpoint ids in settings. A worker is a machine (list it); the code that sends it
   jobs makes the calls.
-- **Library (Python), from 0.14:** `init()`: jobs sent with the `runpod` package or over `httpx` / `requests`, start and
-  finish, with the endpoint id as model and the job id as request id. By hand:
+- **Library (Python), from 0.14:** `init()`: jobs sent with the `runpod` package (sync or `AsyncioEndpoint`) or over
+  `httpx` / `requests` / `aiohttp`, start and finish, with the endpoint id as model and the job id as request id. A job
+  sent in one process and seen ended in another (its status or a cancel) gets its finish there, joined by the job
+  id. The OpenAI-compatible route is recorded as `runpod` too, with the model as sent and the endpoint id in the
+  settings. Not recorded: calls to a pod's own address (`<pod>-<port>.proxy.runpod.net`): use the general call.
+  By hand:
   - results sent to a webhook (`"webhook"` in the body): `inference_tracker.runpod.webhook(body)` in the handler;
   - inside the team's own worker, so the calls it makes have the job as parent: wrap the handler's work in
     `with inference_tracker.runpod.inside(job):`;
-  - `runpod.AsyncioEndpoint` (aiohttp) isn't seen: record it with the general call, or send with `httpx`.
-  - A job whose status is asked in another process than the one that sent it gets no finish there: record the
-    end where it's known, with the general call and the job id.
+  - a job whose end no tracked process sees (only the worker knows it): record the end there with the general
+    call and the job id.
 - **Library (Node):** not yet.
 - **`provider`:** `runpod`.
 

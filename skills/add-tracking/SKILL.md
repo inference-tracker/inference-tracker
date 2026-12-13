@@ -113,12 +113,15 @@ nothing to wrap, and a call added later is recorded too. Don't add `track()` aro
 | `litellm` (Bedrock and every provider it routes to) | completions, embeddings, images, responses, streams |
 | `fal_client`, or fal over plain HTTP (`httpx`, `requests`) | submits and their results, `fal.run` calls |
 | eachlabs, Pruna, Modal web endpoints, over `httpx` or `requests` | predictions and calls, start and finish |
+| `runpod` (sync and asyncio), or RunPod serverless endpoints over `httpx`, `requests` or `aiohttp` | jobs, start and finish; the OpenAI-compatible route |
 
 Still added by hand, where the code needs them:
 
 | Case | Add |
 |---|---|
 | fal results sent to a webhook | `inference_tracker.fal.webhook(body)` in the handler |
+| RunPod results sent to a webhook | `inference_tracker.runpod.webhook(body)` in the handler |
+| AI calls inside the team's own RunPod worker | `with inference_tracker.runpod.inside(job):` around the handler's work |
 | Modal `remote()` / `spawn()` | `inference_tracker.modal.function(app, name)` instead of `modal.Function.from_name` |
 | Modal web endpoints, to name the app | `inference_tracker.modal.track_http(http, apps=[...])` once (any session: the names reach all) |
 | `vertexai` embeddings | `inference_tracker.google.track(TextEmbeddingModel...)` |
