@@ -242,7 +242,9 @@ Only go on when these pass, or when you can say exactly why one can't run.
 
 Commit in small steps with plain messages. Then ask: "Open a pull request into `<merge branch>`?" with
 "Open it (recommended)", "Leave the branch, I'll look first". On yes, check the visibility again (a repo can be made public while you work);
-if it's public now and the change has our key in the code, take the key out first. Then push the branch and open it with
+if it's public now and the change has our key in the code, take the key out first. Then push the branch with
+`npx -y inference-tracker@latest push <owner/name>` (never a plain `git push`: it refuses a public repo with our key
+in its code; if it refuses, take the string out, commit, and run it again) and open it with
 `gh pr create`, ready for review, not a draft. If the push is refused, read why (a private email in the commits: commit again with the person's GitHub no-reply address), fix it the way that changes least
 (and say what you changed), or ask. If your own agent's permissions refuse the push (not the remote), don't
 retry: save the pull request's text to `.inference-tracker/pr.md` and end with the exact push and `gh pr create`

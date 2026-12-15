@@ -242,6 +242,37 @@ async function connection(args) {
   say(data.dsn);
 }
 
+// push: the one way the skill pushes. A public repo (or one whose visibility can't be read) must not carry
+// our key in its code: anyone could send records with it. So the branch's files at HEAD are searched for a
+// connection string to this product (scheme://<key>@<host>), and the push is refused if one is found.
+function keyInCode(dir) {
+  const host = new URL(site()).host.replace(/[.]/g, "\\.");
+  const found = git(dir, "grep", "-I", "-l", "-E", `://[^/@[:space:]"'\`]+@${host}`, "HEAD");
+  return found.status === 0 ? found.stdout.trim().split("\n").map((l) => l.replace(/^HEAD:/, "")) : [];
+}
+function visibility(repo) {
+  const r = spawnSync("gh", ["repo", "view", repo, "--json", "visibility", "-q", ".visibility"], { encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim().toUpperCase() : null;
+}
+async function push(args) {
+  const top = git(process.cwd(), "rev-parse", "--show-toplevel");
+  if (top.status !== 0) fail("Run this inside the repo's worktree.");
+  const dir = top.stdout.trim();
+  const repo = args.find((a) => !a.startsWith("--")) ?? repoOf(dir);
+  const seen = repo ? visibility(repo) : null;
+  if (seen !== "PRIVATE" && seen !== "INTERNAL") {
+    const files = keyInCode(dir);
+    if (files.length)
+      fail(
+        `Not pushed: ${repo ?? "this repo"} is ${seen ? "public" : "of unknown visibility, so treated as public"}, ` +
+          `and the key is in its code:\n${files.map((f) => `  ${f}`).join("\n")}\n` +
+          "Take the string out of the start-up line (it reads INFERENCE_TRACKER_DSN), commit, and run this again.",
+      );
+  }
+  const r = spawnSync("git", ["-C", dir, "push", "-u", "origin", "HEAD"], { stdio: "inherit" });
+  process.exit(r.status ?? 1);
+}
+
 // ---- Agents -----------------------------------------------------------------------------------------------
 
 // Terminal agents this command can start with a first message, from each one's own docs (2026-12-03).
@@ -369,7 +400,7 @@ const [cmd, ...rest] = argv[0] && !argv[0].startsWith("--print") ? argv : ["trac
 const major = Number(process.versions.node.split(".")[0]);
 if (major < 22) fail(`${PKG.name} needs Node.js 22.20 or later (this is ${process.versions.node}).`);
 
-const COMMANDS = { track: () => track(rest), connection: () => connection(rest), report: () => report(rest), login: async () => void (await login()), logout };
+const COMMANDS = { track: () => track(rest), connection: () => connection(rest), report: () => report(rest), push: () => push(rest), login: async () => void (await login()), logout };
 if (cmd === "--version" || cmd === "-v") say(PKG.version);
 else if (cmd === "--help" || cmd === "-h" || !COMMANDS[cmd]) {
   say(`${PKG.name} ${PKG.version}
@@ -380,6 +411,8 @@ else if (cmd === "--help" || cmd === "-h" || !COMMANDS[cmd]) {
                               the repo's connection string (the skill runs this)
   npx ${PKG.name} report [--project=<id>]
                               send .inference-tracker/state.json (the skill runs this)
+  npx ${PKG.name} push [owner/name]
+                              push this branch; refused if the repo is public and has the key in its code
   npx ${PKG.name} login     sign in
   npx ${PKG.name} logout    sign out`);
   if (cmd !== "--help" && cmd !== "-h") process.exit(1);
