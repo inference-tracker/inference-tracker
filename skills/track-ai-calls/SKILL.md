@@ -110,6 +110,9 @@ Copy this list and tick it as you go:
   Each repo uses the key of the project it belongs to; ask when that isn't clear.
 - Its name as GitHub has it, `owner/name`: `gh repo view --json nameWithOwner` (a repo that moved to another
   owner still answers at its old remote address, so the remote alone can give the old name).
+- Whether it's public: `gh repo view <owner/name> --json visibility` (PUBLIC, PRIVATE or INTERNAL). A public
+  repo never gets our key in its code: the start-up line has no string, and `INFERENCE_TRACKER_DSN` is set
+  where it deploys (the adding-tracking reference). Can't tell (no remote, no access): treat it as public.
 - The branch the team merges into: usually the default branch (`git symbolic-ref
   refs/remotes/origin/HEAD`), but check recent merged pull requests (`gh pr list --state merged`) and
   the CI and deploy files. Work from the remote's copy (`git fetch`), not the local checkout.
@@ -238,7 +241,8 @@ Only go on when these pass, or when you can say exactly why one can't run.
 ### 7. Open the pull request (ask first)
 
 Commit in small steps with plain messages. Then ask: "Open a pull request into `<merge branch>`?" with
-"Open it (recommended)", "Leave the branch, I'll look first". On yes, push the branch and open it with
+"Open it (recommended)", "Leave the branch, I'll look first". On yes, check the visibility again (a repo can be made public while you work);
+if it's public now and the change has our key in the code, take the key out first. Then push the branch and open it with
 `gh pr create`, ready for review, not a draft. If the push is refused, read why (a private email in the commits: commit again with the person's GitHub no-reply address), fix it the way that changes least
 (and say what you changed), or ask. If your own agent's permissions refuse the push (not the remote), don't
 retry: save the pull request's text to `.inference-tracker/pr.md` and end with the exact push and `gh pr create`
