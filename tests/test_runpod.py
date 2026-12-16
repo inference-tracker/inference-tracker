@@ -268,6 +268,7 @@ def test_inside_with_end_records_the_job_s_end_in_the_worker(sent, monkeypatch):
         ("finish", ENDPOINT, "job-2", "error", "ValueError"),
     ]
     assert sent[1].error_message == "bad input"
+    assert [r.parent_request_id for r in sent] == [None, None]  # a job's end isn't a call inside the job
     assert sent[0].started_at is not None and "execution_seconds" in sent[0].units
 
 

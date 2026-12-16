@@ -125,13 +125,13 @@ def inside(job: Any = None, *, end: bool = False) -> Generator[Context, None, No
         yield current()
         return
     started = (time.time(), time.monotonic())
-    with context(parent_provider=PROVIDER, parent_request_id=job_id) as ctx:
-        try:
+    try:
+        with context(parent_provider=PROVIDER, parent_request_id=job_id) as ctx:
             yield ctx
-        except BaseException as e:
-            if end:
-                _worker_end(job_id, started, e)
-            raise
+    except BaseException as e:
+        if end:  # recorded outside the job's context: the job's end isn't a call made inside the job
+            _worker_end(job_id, started, e)
+        raise
     if end:
         _worker_end(job_id, started, None)
 

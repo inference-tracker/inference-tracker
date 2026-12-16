@@ -14,7 +14,7 @@ app's own list (a fal app often installs from its own; in a monorepo, each deplo
 
 Don't regenerate a lock file the team doesn't regenerate; add the one line the way the file already lists
 packages. A repo that pins every package exactly gets the latest version pinned the same way
-(`inference-tracker==0.14.0`, `"inference-tracker-node": "0.1.0"`); update its lock file only the way the team
+(`inference-tracker==0.14.1`, `"inference-tracker-node": "0.1.0"`); update its lock file only the way the team
 does (the same tool and command).
 
 ## The start-up line
