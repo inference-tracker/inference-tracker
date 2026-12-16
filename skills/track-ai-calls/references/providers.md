@@ -32,7 +32,8 @@ whichever package sends them (its SDK, the Vercel AI SDK, plain `fetch`).
 - **Provider by address, not by package:** an OpenAI client with a `base_url` pointed at Vertex, Azure, a
   router or a local server is that provider. Say both.
 - **Library (Node):** `init()`: responses, chat completions, images, embeddings, moderations, streams, from
-  `openai` 4 and later (Azure included) or any other package or plain `fetch` to these addresses. Not yet:
+  `openai` 4 and later (Azure included) or any other package or plain `fetch` to these addresses. From 0.2, a
+  failed call carries its error message and the Agents SDK's trace uploads aren't recorded. Not yet:
   `videos.*` and `audio.*`.
 - **Library (Python):** `init()`: responses, chat completions, images, embeddings, moderations, streams; the OpenAI
   Agents SDK too; and plain HTTP (`httpx`, `requests`) to OpenAI's and Azure's addresses, Foundry's own model
@@ -158,6 +159,10 @@ library in the worker.
     a call with no end gets no cost, since Modal's bill is shared out by running time. Record the end inside
     the function, done or failed, with the general call and `modal.current_function_call_id()` as the request
     id: it is the id `spawn()` returned, so the two records make one call.
+- **Library (Node), from 0.2:** `init()` records web endpoints (`fetch` to `.modal.run`); to name the app,
+  `inferenceTracker.modal.apps([...])` once. The `modal` JS SDK goes over gRPC, so wrap its functions:
+  `await inferenceTracker.modal.fromName(modal, app, name)` (or `modal.track(fn, 'app/name')`) records
+  `remote()` and `spawn()` (start and finish on `get()` / `cancel()`).
 - **`provider`:** `modal`.
 
 ### RunPod
@@ -176,7 +181,10 @@ library in the worker.
     `with inference_tracker.runpod.inside(job):`;
   - a job whose end no tracked process sees (sent to `/run`, never asked after; the worker saves the result
     itself): `with inference_tracker.runpod.inside(job, end=True):` in the worker records its end.
-- **Library (Node):** not yet.
+- **Library (Node), from 0.2:** `init()`: jobs sent with `runpod-sdk` or plain `fetch`, start and finish, the same
+  as Python (endpoint id as model, job id as request id, ends seen in another process), and the OpenAI-compatible
+  route as `runpod`. By hand: `inferenceTracker.runpod.webhook(body)`; in a worker,
+  `inferenceTracker.runpod.inside(job, fn, { end: true })`.
 - **`provider`:** `runpod`.
 
 ### Replicate, Baseten
@@ -185,7 +193,8 @@ library in the worker.
 
 ### eachlabs, Pruna
 - **Find:** eachlabs and Pruna addresses over `httpx` / `requests`.
-- **Library (Python):** `init()`: predictions and calls, start and finish. **Node:** not yet.
+- **Library (Python):** `init()`: predictions and calls, start and finish. **Node, from 0.2:** `init()`, the same
+  over `fetch` (or anything else that calls these addresses).
 - **`provider`:** `eachlabs`, `pruna`.
 
 ### Higgsfield, TypeSafe
