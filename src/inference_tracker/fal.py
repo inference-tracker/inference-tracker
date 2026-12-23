@@ -202,13 +202,13 @@ def _first_detail(data: Any, depth: int = 0) -> Mapping[str, Any] | None:
 
 
 def _record_steps(
-    result: Any, run_id: Any, *, error_type: str | None = None, message: str | None = None, **fields: Any
+    result: Any, workflow_id: Any, *, error_type: str | None = None, message: str | None = None, **fields: Any
 ) -> None:
     """One "call" record for each step in a workflow result's `nodes`, with the run as parent. error_type
     (and its message) is given for a failed run: it goes on the step named by node_id. `fields` (user, task)
     go on every record."""
     nodes = result.get("nodes") if isinstance(result, Mapping) else None
-    if not isinstance(nodes, Mapping) or not isinstance(run_id, str) or not run_id:
+    if not isinstance(nodes, Mapping) or not isinstance(workflow_id, str) or not workflow_id:
         return
     if error_type is None and "output" not in result:
         return  # a successful run's result has both; anything else is an app's own output
@@ -222,13 +222,13 @@ def _record_steps(
             failed = code(fallback.get("reason")) or "fallback"
             reason = error_message(fallback.get("reason"))
             _record_step(
-                fallback.get("failed_endpoint"), fallback.get("failed_request_id"), run_id, failed, fields, reason
+                fallback.get("failed_endpoint"), fallback.get("failed_request_id"), workflow_id, failed, fields, reason
             )
         failed_here = key == failed_node
         _record_step(
             node.get("endpoint"),
             node.get("request_id"),
-            run_id,
+            workflow_id,
             error_type if failed_here else None,
             fields,
             message if failed_here else None,
@@ -236,7 +236,7 @@ def _record_steps(
 
 
 def _record_step(
-    endpoint: Any, request_id: Any, run_id: str, error_type: str | None, fields: dict, message: str | None = None
+    endpoint: Any, request_id: Any, workflow_id: str, error_type: str | None, fields: dict, message: str | None = None
 ) -> None:
     """A step without a request id can't be matched to the bill: it isn't recorded. The endpoint is kept as
     fal gives it, case included."""
@@ -251,7 +251,7 @@ def _record_step(
             error_type=error_type,
             error_message=message if error_type else None,
             parent_provider=PROVIDER,
-            parent_request_id=run_id,
+            parent_request_id=workflow_id,
             **fields,
         )
     )
@@ -314,7 +314,9 @@ class _Call:
                 duration_s=self._elapsed(),
                 units=self._units(),
                 user_id=start.user_id,
-                task_id=start.task_id,
+                run_id=start.run_id,
+                feature=start.feature,
+                properties=dict(start.properties),
                 project=start.project,
                 parent_provider=start.parent_provider,
                 parent_request_id=start.parent_request_id,
@@ -323,7 +325,13 @@ class _Call:
         )
         if result is not None:
             _record_steps(
-                result, start.request_id, user_id=start.user_id, task_id=start.task_id, call_name=start.call_name
+                result,
+                start.request_id,
+                user_id=start.user_id,
+                run_id=start.run_id,
+                feature=start.feature,
+                properties=dict(start.properties),
+                call_name=start.call_name,
             )
 
     def completed(

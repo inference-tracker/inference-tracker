@@ -66,15 +66,29 @@ inference_tracker.init(..., background=False, flush_timeout=1.0, flush_pause=60)
 The background thread, and `inference_tracker.shutdown()` (run when the process exits), still retry
 with growing waits.
 
-Say who the work is for where it starts. Every tracked call inside the block gets that user and task:
+Say who the work is for and what it does where it starts. Every tracked call inside the block gets them:
 
 ```python
-with inference_tracker.context(user_id=uid, task_id=task.id):
+with inference_tracker.context(user_id=uid, feature="review-contract", run_id=job.id):
     ...
 ```
 
+A run is one use of a feature: one contract reviewed. `feature` and `run_id` are new in 0.15; before that
+`run_id` was called `task_id`, which still works.
+
+Anything else worth grouping or filtering by goes in `properties`, with names you choose:
+
+```python
+with inference_tracker.context(properties={"contract_type": "NDA", "pages": 12}):
+    ...
+```
+
+Values are text, numbers, true or false (up to 50, text cut to 256 characters); lists and objects are left out.
+Blocks nest: an inner block adds its properties to the outer ones, and the same name replaces the outer value.
+Don't put anything secret in them.
+
 A call made by another call names that call as its parent, by provider and the provider's request
-id, the way the bill knows it. The server finds the user and task by walking up the parents, so
+id, the way the bill knows it. The server finds the user and run by walking up the parents, so
 code that only knows its parent doesn't need them:
 
 ```python
@@ -95,7 +109,7 @@ Some calls can go to another project, with that project's key:
 ```python
 inference_tracker.init(DSN, projects={"support": SUPPORT_DSN})
 
-with inference_tracker.context(project="support", task_id=ticket.id):
+with inference_tracker.context(project="support", run_id=ticket.id):
     ...
 ```
 

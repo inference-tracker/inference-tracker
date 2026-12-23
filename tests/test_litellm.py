@@ -160,13 +160,14 @@ def test_track_adds_one_callback():
 
 
 def test_bedrock_call_is_one_record_with_usage_by_kind_and_who(fake, records):
-    with context(user_id="u1", task_id="t1"):
+    with context(user_id="u1", run_id="t1", feature="f1", properties={"plan": "pro"}):
         response = litellm.completion(model=MODEL, messages=MESSAGES, reasoning_effort="low")
     assert response.choices[0].message.content == "hi"
     (r,) = wait_for(records)
     assert (r.provider, r.model, r.phase, r.status, r.request_id) == ("aws.bedrock", PROFILE, "call", "ok", "rid-1")
     assert r.units == UNITS | {"reasoning_tokens": 0}
     assert r.settings == {"aws_region": "us-east-1", "reasoning_effort": "low"}
+    assert (r.feature, r.properties) == ("f1", {"plan": "pro"})
     assert (r.user_id, r.task_id) == ("u1", "t1")
     assert r.duration_s is not None and r.duration_s >= 0 and r.started_at is not None
     assert "kid" not in repr(r.to_wire())

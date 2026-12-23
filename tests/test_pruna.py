@@ -141,7 +141,14 @@ async def app_flow(http):
 def test_submit_and_poll_is_a_start_and_a_finish(pruna, sent):
     async def main():
         async with track_http(httpx.AsyncClient(transport=httpx.MockTransport(pruna.httpx))) as http:
-            with context(user_id="u1", task_id="t1", parent_provider="fal", parent_request_id="fal-req-1"):
+            with context(
+                user_id="u1",
+                run_id="t1",
+                feature="f1",
+                properties={"plan": "pro"},
+                parent_provider="fal",
+                parent_request_id="fal-req-1",
+            ):
                 return await app_flow(http)
 
     assert asyncio.run(main()) == b"\x00\x00\x00 ftypmp4"  # what the app reads is Pruna's answer, unchanged
@@ -152,6 +159,7 @@ def test_submit_and_poll_is_a_start_and_a_finish(pruna, sent):
     start, finish = sent
     assert start.settings == {"duration": 5, "resolution": "768p", "aspect_ratio": "adaptive", "mode": "speed"}
     assert finish.units == {"input_images": 3, "input_videos": 1, "input_audios": 1}
+    assert (finish.feature, finish.properties) == ("f1", {"plan": "pro"})
     assert (finish.user_id, finish.task_id, finish.parent_provider, finish.parent_request_id) == (
         "u1",
         "t1",

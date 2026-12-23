@@ -149,7 +149,7 @@ def test_veo_is_a_start_then_a_finish_when_the_operation_is_done(records):
     )
     c = track(client(final))
     config = NS(duration_seconds=8, resolution="720p", generate_audio=True, number_of_videos=1, aspect_ratio="9:16")
-    with context(user_id="u1", task_id="t1"):
+    with context(user_id="u1", run_id="t1", feature="f1", properties={"plan": "pro"}):
         op = c.models.generate_videos(model="veo-3.1-fast-generate-001", prompt="...", config=config)
     while not op.done:
         op = c.operations.get(op)
@@ -165,6 +165,7 @@ def test_veo_is_a_start_then_a_finish_when_the_operation_is_done(records):
     }
     assert (finish.phase, finish.status, finish.request_id) == ("finish", "ok", start.request_id)
     assert finish.units == {"videos": 1, "video_seconds": 8}
+    assert (finish.feature, finish.properties) == ("f1", {"plan": "pro"})
     assert (finish.user_id, finish.task_id) == ("u1", "t1")
 
 

@@ -5,7 +5,7 @@ rest. Also calls made by libraries built on LiteLLM, like the OpenAI Agents SDK'
 
     inference_tracker.litellm.track()  # once, at startup; calling it again does nothing
 
-    with inference_tracker.context(user_id=uid, task_id=task.id):
+    with inference_tracker.context(user_id=uid, run_id=job.id):
         response = await litellm.acompletion(model="bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0", ...)
 
 track() adds a callback to litellm.callbacks, LiteLLM's own way to see each call, so nothing is wrapped and the call
@@ -348,7 +348,9 @@ def _after(
         if ctx is not None:  # who the call was for when it was made, not whatever is current here
             fields = {
                 "user_id": ctx.user_id,
-                "task_id": ctx.task_id,
+                "run_id": ctx.run_id,
+                "feature": ctx.feature,
+                "properties": dict(ctx.properties),
                 "parent_provider": ctx.parent_provider,
                 "parent_request_id": ctx.parent_request_id,
                 "call_name": ctx.call_name,

@@ -1,4 +1,6 @@
 import asyncio
+import enum
+import uuid
 
 import inference_tracker
 from inference_tracker import Record, context, current
@@ -61,3 +63,46 @@ def test_an_inner_block_names_the_call_and_keeps_who_it_is_for():
             assert (inner.user_id, inner.call_name) == ("u1", "prompt-suggestions")
         assert current().call_name == "edit"
     assert current().call_name is None
+
+
+def test_task_id_is_the_old_name_of_run_id():
+    with context(task_id="t1") as old:
+        assert (old.run_id, old.task_id) == ("t1", "t1")
+        with context(run_id="r2", task_id="t2") as both:
+            assert both.run_id == "r2"
+        with context(run_id=" ", task_id="t3") as blank:
+            assert blank.run_id == "t3"
+
+
+def test_properties_add_up_and_the_outer_ones_come_back():
+    with context(feature="review-contract", properties={"contract_type": "NDA", "pages": 12}):
+        with context(properties={"contract_type": "MSA", "urgent": True}) as inner:
+            assert inner.properties == {"contract_type": "MSA", "pages": 12, "urgent": True}
+            assert inner.feature == "review-contract"
+        assert current().properties == {"contract_type": "NDA", "pages": 12}
+    assert current().properties == {} and current().feature is None
+
+
+def test_properties_keep_simple_values_and_never_raise():
+    class Kind(str, enum.Enum):
+        NDA = "nda"
+
+    class Bad:
+        def __str__(self):
+            raise ValueError("no")
+
+    some_id = uuid.uuid4()
+    given = {
+        "kind": Kind.NDA, "id": some_id, "big": 2**60, "score": 0.5, "off": False, "long": "x" * 1000, 7: "seven",
+        "none": None, "blank": " ", "nan": float("nan"), "list": [1], "object": {"a": 1}, "bad": Bad(), "": "no name",
+    }  # fmt: skip
+    with context(properties=given) as ctx:
+        assert ctx.properties == {
+            "kind": "nda", "id": str(some_id), "big": str(2**60), "score": 0.5, "off": False,
+            "long": "x" * 256, "7": "seven",
+        }  # fmt: skip
+    with context(user_id="u1", properties="not a dict") as ctx:  # type: ignore[arg-type]
+        assert ctx.user_id == "u1" and ctx.properties == {}
+    with context(properties={f"p{i}": i for i in range(80)}) as ctx:
+        assert len(ctx.properties) == 50
+    hash(ctx)

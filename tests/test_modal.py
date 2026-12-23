@@ -127,7 +127,7 @@ def test_remote_that_raises_records_the_class_name_and_the_message(fake, sent):
 
 def test_spawn_is_a_start_with_the_function_call_id_and_get_the_finish(fake, sent):
     generate = tracked_modal.function("video-app", "generate")
-    with context(user_id="u1"):
+    with context(user_id="u1", run_id="r1", feature="f1", properties={"plan": "pro"}):
         call = generate.spawn(ARGS)
     assert call.object_id == "fc-1"  # the FunctionCall's own attributes pass through
     fake.pending = 1
@@ -140,6 +140,7 @@ def test_spawn_is_a_start_with_the_function_call_id_and_get_the_finish(fake, sen
         ("start", "video-app/generate", "fc-1", None),
         ("finish", "video-app/generate", "fc-1", "ok"),
     ]
+    assert (sent[1].run_id, sent[1].feature, sent[1].properties) == ("r1", "f1", {"plan": "pro"})
     assert sent[1].user_id == "u1" and sent[1].duration_s is not None
 
 

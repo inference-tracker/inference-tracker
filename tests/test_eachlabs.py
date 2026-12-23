@@ -107,7 +107,14 @@ async def app_flow(http):
 def test_create_and_poll_is_a_start_and_a_finish_with_the_cost(each, sent):
     async def main():
         async with track_http(httpx.AsyncClient(transport=httpx.MockTransport(each.httpx))) as http:
-            with context(user_id="u1", task_id="t1", parent_provider="fal", parent_request_id="fal-1"):
+            with context(
+                user_id="u1",
+                run_id="t1",
+                feature="f1",
+                properties={"plan": "pro"},
+                parent_provider="fal",
+                parent_request_id="fal-1",
+            ):
                 return await app_flow(http)
 
     assert asyncio.run(main())["output"] == OUTPUT  # the app reads eachlabs' answer, unchanged
@@ -115,6 +122,7 @@ def test_create_and_poll_is_a_start_and_a_finish_with_the_cost(each, sent):
     start, finish = sent
     assert start.settings == {"target_resolution": "1080p", "duration": 5, "version": "0.0.1"}
     assert finish.units == {"input_videos": 1, "cost_usd": 0.1617, "predict_seconds": 41.2}
+    assert (finish.feature, finish.properties) == ("f1", {"plan": "pro"})
     assert (finish.user_id, finish.task_id, finish.parent_request_id) == ("u1", "t1", "fal-1")
     assert each.bodies == [BODY]  # what eachlabs received is the app's body
     wire = json.dumps([r.to_wire() for r in sent])

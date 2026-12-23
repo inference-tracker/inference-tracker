@@ -168,3 +168,14 @@ def test_error_message_takes_a_urls_query_out_and_never_raises():
             raise RuntimeError("no")
 
     assert error_message(Broken()) is None
+
+
+def test_feature_and_properties_go_with_the_record_and_the_run_keeps_its_wire_name():
+    with context(user_id="u1", feature="review-contract", run_id="r1", properties={"contract_type": "NDA"}):
+        r = Record.new("openai", "gpt-5")
+    wire = r.to_wire()
+    assert (wire["task_id"], wire["feature"], wire["properties"]) == ("r1", "review-contract", {"contract_type": "NDA"})
+    assert "run_id" not in wire
+    bare = Record.new("openai", "gpt-5").to_wire()
+    assert "feature" not in bare and "properties" not in bare
+    assert Record.new("openai", "gpt-5", task_id="t1").run_id == "t1"

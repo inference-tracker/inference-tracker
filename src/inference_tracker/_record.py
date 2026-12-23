@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from . import _code
+from ._context import clean_properties
 from ._context import current as _current_context
 
 Phase = Literal["call", "start", "finish"]
@@ -72,7 +73,10 @@ class Record:
     attempt: int | None = None
     # Filled from the current context when the record is made.
     user_id: str | None = None
-    task_id: str | None = None
+    run_id: str | None = None  # one use of a feature; task_id before 0.15
+    feature: str | None = None
+    # The app's own names and values, to group and filter by: text, numbers, true or false.
+    properties: dict[str, Any] = field(default_factory=dict)
     # The call that made this one, as its provider knows it (e.g. "fal" and fal's request id).
     parent_provider: str | None = None
     parent_request_id: str | None = None
@@ -89,8 +93,13 @@ class Record:
     @classmethod
     def new(cls, provider: str, model: str, **fields) -> Record:
         ctx = _current_context()
+        old = fields.pop("task_id", None)
+        if old is not None:
+            fields.setdefault("run_id", old)
         fields.setdefault("user_id", ctx.user_id)
-        fields.setdefault("task_id", ctx.task_id)
+        fields.setdefault("run_id", ctx.run_id)
+        fields.setdefault("feature", ctx.feature)
+        fields.setdefault("properties", dict(ctx.properties))
         fields.setdefault("parent_provider", ctx.parent_provider)
         fields.setdefault("parent_request_id", ctx.parent_request_id)
         fields.setdefault("call_name", ctx.call_name)
@@ -98,6 +107,15 @@ class Record:
         if "code" not in fields and fields.get("phase", "call") != "finish":
             fields["code"] = _code.functions() or None
         return cls(provider=provider, model=model, **fields)
+
+    @property
+    def task_id(self) -> str | None:
+        """run_id's name before 0.15."""
+        return self.run_id
+
+    @task_id.setter
+    def task_id(self, value: str | None) -> None:
+        self.run_id = value
 
     def to_wire(self) -> dict:
         wire = {
@@ -117,7 +135,9 @@ class Record:
             "call_id": self.call_id,
             "attempt": self.attempt,
             "user_id": self.user_id,
-            "task_id": self.task_id,
+            "task_id": self.run_id,  # the name every server reads, older ones included
+            "feature": self.feature,
+            "properties": clean_properties(self.properties),
             "parent_provider": self.parent_provider,
             "parent_request_id": self.parent_request_id,
             "call_name": self.call_name,

@@ -127,7 +127,7 @@ async def app_flow(http):
 def test_run_and_status_is_a_start_and_a_finish_with_the_job_s_times(rp, sent):
     async def main():
         async with track_http(httpx.AsyncClient(transport=httpx.MockTransport(rp.httpx))) as http:
-            with context(user_id="u1", task_id="t1"):
+            with context(user_id="u1", run_id="t1", feature="f1", properties={"plan": "pro"}):
                 return await app_flow(http)
 
     assert asyncio.run(main())["output"] == DONE["output"]  # the app reads RunPod's answer, unchanged
@@ -135,6 +135,7 @@ def test_run_and_status_is_a_start_and_a_finish_with_the_job_s_times(rp, sent):
     start, finish = sent
     assert start.settings == {"executionTimeout": 900000, "lowPriority": False}
     assert finish.units == {"delay_seconds": 0.824, "execution_seconds": 3.391}
+    assert (finish.feature, finish.properties) == ("f1", {"plan": "pro"})
     assert (finish.user_id, finish.task_id) == ("u1", "t1")
     assert rp.bodies == [BODY]  # what RunPod received is the app's body
     wire = json.dumps([r.to_wire() for r in sent])

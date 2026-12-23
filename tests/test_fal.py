@@ -193,7 +193,7 @@ ARGS = {"prompt": "a photo of my kid", "image_url": "https://x/y.png", "resoluti
 def test_submit_then_get_is_a_start_and_a_finish(sent):
     fal = FalClient()
     client = track(fal)
-    with context(user_id="u1", task_id="t1"):
+    with context(user_id="u1", run_id="t1", feature="f1", properties={"plan": "pro"}):
         handle = client.submit("fal-ai/kling-video/v2.6/pro/motion-control", arguments=ARGS)
         for _event in handle.iter_events(with_logs=True):
             pass
@@ -203,6 +203,7 @@ def test_submit_then_get_is_a_start_and_a_finish(sent):
     start, finish = sent
     assert start.settings == {"resolution": "720p", "duration": 5}  # named price fields only, no prompt or url
     assert start.user_id == "u1" and start.task_id == "t1" and start.started_at
+    assert (finish.feature, finish.properties) == ("f1", {"plan": "pro"})
     assert finish.user_id == "u1" and finish.task_id == "t1"
     assert finish.units == {"inference_seconds": 4.2}  # from the completed status
     assert finish.duration_s >= 0
@@ -475,7 +476,7 @@ def test_a_workflow_result_fetched_here_records_each_step(sent):
     fal = FalClient(result=result)
     client = track(fal)
     headers = {WORKFLOW_ENVELOPE_HEADER: "true"}
-    with context(user_id="u1", task_id="t1"):
+    with context(user_id="u1", run_id="t1", feature="f1", properties={"plan": "pro"}):
         handle = client.submit("ACME-COMPUTE/test-myapp-video", arguments=ARGS, headers=headers)
     assert handle.get() is result  # the result is the app's, untouched
     handle.get()  # fetched again: nothing more
@@ -489,6 +490,7 @@ def test_a_workflow_result_fetched_here_records_each_step(sent):
     ]
     for step in sent[2:]:
         assert (step.parent_provider, step.parent_request_id) == ("fal", "req-1")
+        assert (step.feature, step.properties) == ("f1", {"plan": "pro"})
         assert (step.user_id, step.task_id) == ("u1", "t1")  # from the call, though get() was outside the block
 
 
