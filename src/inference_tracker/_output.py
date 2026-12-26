@@ -22,7 +22,7 @@ from ._context import _clean, current
 logger = logging.getLogger("inference_tracker")
 
 TYPES = ("text", "image", "video", "audio", "file")
-_MAX_URL = 2000
+_MAX_URL = 4000
 
 
 def output(
@@ -66,6 +66,6 @@ def output(
 
 
 def _address(url: Any) -> str | None:
-    if not isinstance(url, str) or not re.match(r"^https?://", url.strip(), re.I) or len(url) > _MAX_URL:
+    if not isinstance(url, str) or not re.match(r"^https://", url.strip(), re.I) or len(url) > _MAX_URL:
         return None  # a file's own bytes (data:...) aren't sent, only where it is
     return url.strip()

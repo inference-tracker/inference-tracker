@@ -12,6 +12,8 @@ from inference_tracker import _client, _content
 from inference_tracker._content import LIMIT, keep, size
 
 PNG = base64.b64encode(b"\x89PNG" + b"x" * 1_500_000).decode()
+SIZE = len(PNG) * 3 // 4
+NO_SIZE = "[file left out: unknown type]"
 
 
 def test_plain_values_stay_as_they_are():
@@ -22,17 +24,21 @@ def test_plain_values_stay_as_they_are():
 
 
 def test_files_become_notes_of_their_size():
-    assert keep({"image_url": {"url": f"data:image/png;base64,{PNG}"}}) == {"image_url": {"url": "[image/png, 1.5 MB]"}}
+    assert keep({"image_url": {"url": f"data:image/png;base64,{PNG}"}}) == {
+        "image_url": {"url": f"[file left out: image/png, {SIZE} bytes]"}
+    }
     assert keep({"source": {"type": "base64", "media_type": "image/jpeg", "data": PNG}})["source"]["data"] == (
-        "[image/jpeg, 1.5 MB]"
+        f"[file left out: image/jpeg, {SIZE} bytes]"
     )
-    assert keep({"b64_json": PNG}) == {"b64_json": "[file, 1.5 MB]"}
-    assert keep({"audio": PNG}) == {"audio": "[file, 1.5 MB]"}
-    assert keep({"file": b"x" * 20_000}) == {"file": "[file, 20 KB]"}
+    assert keep({"b64_json": PNG}) == {"b64_json": f"[file left out: unknown type, {SIZE} bytes]"}
+    assert keep({"audio": PNG}) == {"audio": f"[file left out: unknown type, {SIZE} bytes]"}
+    assert keep({"file": b"x" * 20_000}) == {"file": "[file left out: unknown type, 20000 bytes]"}
     with open(__file__, "rb") as f:
-        assert keep({"image": f, "image2": [f]}) == {"image": "[file]", "image2": ["[file]"]}
-    assert keep({"image_url": "https://cdn.acme.test/a.png?w=200"}) == {"image_url": "https://cdn.acme.test/a.png?w=200"}
-    assert keep({"embedding": [0.1] * 1536}) == {"embedding": "[1,536 numbers]"}
+        assert keep({"image": f, "image2": [f]}) == {"image": NO_SIZE, "image2": [NO_SIZE]}
+    assert keep({"image_url": "https://cdn.acme.test/a.png?w=200"}) == {
+        "image_url": "https://cdn.acme.test/a.png?w=200"
+    }
+    assert keep({"embedding": [0.1] * 1536}) == {"embedding": "[1536 numbers left out]"}
 
 
 def test_headers_and_keys_are_left_out():
@@ -45,23 +51,23 @@ def test_headers_and_keys_are_left_out():
             "openaiApiKey": "abc",
             "config": {"password": "hunter2", "max_tokens": 100, "keywords": ["a"]},
             "prompt": f"Use {secret} and Bearer {'t' * 30} please",
-            "url": "https://bucket.acme.test/a.png?X-Amz-Credential=AKIA&X-Amz-Signature=abc&w=1",
+            "url": "https://bucket.acme.test/a.png?X-Amz-Signature=abc&w=1 https://api.acme.test/a?api_key=abcdef&w=1",
         }
     )
     assert kept == {
-        "api_key": "[removed]",
-        "openaiApiKey": "[removed]",
-        "config": {"password": "[removed]", "max_tokens": 100, "keywords": ["a"]},
-        "prompt": "Use [removed] and [removed] please",
-        "url": "https://bucket.acme.test/a.png",
+        "api_key": "[key left out]",
+        "openaiApiKey": "[key left out]",
+        "config": {"password": "[key left out]", "max_tokens": 100, "keywords": ["a"]},
+        "prompt": "Use [key left out] and [key left out] please",
+        "url": "https://bucket.acme.test/a.png?X-Amz-Signature=abc&w=1 https://api.acme.test/a?api_key=[key left out]&w=1",
     }
 
 
 def test_the_longest_texts_are_cut_first():
     kept = keep({"system": "so " * 70_000, "question": "What is this?"})
     assert size(kept) <= LIMIT
-    assert kept["question"] == "What is this?" and kept["system"].endswith("more characters]")
-    assert kept["system"].startswith("so " * 300)
+    assert kept["question"] == "What is this?" and kept["system"].startswith("so " * 300)
+    assert kept["system"].endswith("so " * 300) and "\n[194000 characters left out]\n" in kept["system"]
     many = keep([{"role": "user", "content": f"message {i} " + "word " * 20} for i in range(5000)])
     assert size(many) <= LIMIT and many[0]["content"].startswith("message 0")
     assert size(keep({"text": "ş" * 200_000})) <= LIMIT
@@ -110,6 +116,16 @@ def test_off_by_default_on_when_asked_and_the_variable_wins(restore, monkeypatch
     monkeypatch.setenv("INFERENCE_TRACKER_CONTENT", "1")
     inference_tracker.init(DSN, attach=False)
     assert _client.keeps_content()
+
+
+def test_a_call_recorded_by_hand_follows_the_same_rules(restore):
+    record = inference_tracker.Record("x", "m", input={"prompt": "Hi", "api_key": "abc"}, output="Hello")
+    for asked, input, output in ((False, None, None), (True, {"prompt": "Hi", "api_key": "[key left out]"}, "Hello")):
+        inference_tracker.init(DSN, attach=False, content=asked)
+        inference_tracker.record(record)
+        wire = _client._client._queue.pop()
+        assert (wire.get("input"), wire.get("output")) == (input, output)
+        assert record.input["api_key"] == "abc"  # the app's own object isn't touched
 
 
 def test_content_is_never_written_to_the_log(caplog):

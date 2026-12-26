@@ -402,7 +402,9 @@ def test_async_bedrock_and_mantle(sent):
     pytest.importorskip("botocore")
 
     async def main():
-        client = make(Server(message(), headers={"x-amzn-requestid": "aws-1"}), anthropic.AsyncAnthropicBedrock, **BEDROCK)
+        client = make(
+            Server(message(), headers={"x-amzn-requestid": "aws-1"}), anthropic.AsyncAnthropicBedrock, **BEDROCK
+        )
         await client.messages.create(**BEDROCK_ASK)
 
     asyncio.run(main())
@@ -451,7 +453,7 @@ def test_content_when_the_app_asks_for_it(sent, content):
     client.messages.create(**asked, extra_headers={"x-secret": "no"})
     list(client.messages.create(**ASK, stream=True))
     kept = sent[0].input["messages"][0]["content"][0]["source"]
-    assert kept == {"type": "base64", "media_type": "image/png", "data": "[image/png, 3 KB]"}
+    assert kept == {"type": "base64", "media_type": "image/png", "data": "[file left out: image/png, 3000 bytes]"}
     assert "x-secret" not in json.dumps(sent[0].input) and KEY not in json.dumps(sent[0].input)
     assert sent[0].output == {"content": [{"type": "text", "text": "Hello"}], "stop_reason": "end_turn"}
     assert sent[1].output == {"content": [{"type": "text", "text": "Hello there"}], "stop_reason": "end_turn"}

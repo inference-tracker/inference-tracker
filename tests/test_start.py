@@ -101,7 +101,7 @@ def test_processes_the_app_starts_are_tracked(server):
 def test_forked_and_multiprocessing_children_send_their_own(server):
     code = textwrap.dedent(f"""
         import multiprocessing, os
-        {RECORD % 'parent'}
+        {RECORD % "parent"}
         def work(name):
             t.record(t.Record.new('openai', 'gpt-6.1', request_id=name))
         pid = os.fork()

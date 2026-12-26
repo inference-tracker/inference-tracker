@@ -9,12 +9,12 @@ useful for that, not the whole input or output: prompts, images and outputs aren
 A failed call keeps its error message, as the provider wrote it, which may quote what was sent (a refusal
 can repeat the prompt).
 
-Early work in progress. Python 3.10 or newer, no other packages needed.
+Python 3.10 or newer, no other packages needed.
 
 ## Setup
 
 ```
-pip install "inference-tracker>=0.15,<1"
+pip install "inference-tracker>=0.16,<1"
 ```
 
 Then one line at startup, with the string you get when you make a key (the address, with the key in it):
@@ -25,7 +25,7 @@ import inference_tracker
 inference_tracker.init("https://<key>@<host>", environment="prod", repo="acme/photos-api")
 ```
 
-That's all: `init()` attaches to the SDKs the app uses (openai, google-genai, LiteLLM, fal_client, and
+That's all: `init()` attaches to the SDKs the app uses (openai, anthropic, google-genai, LiteLLM, fal_client, and
 plain `httpx`, `requests` and `aiohttp` sessions to fal, eachlabs, Pruna, Modal, RunPod and OpenAI), so every client is tracked,
 wherever and whenever it's made. Nothing to wrap.
 
@@ -37,6 +37,19 @@ nothing is sent and every call below does nothing: no answer is read, no body pa
 this code lives in (`owner/name`): it goes with every batch, so the product shows which repo is recording
 (`INFERENCE_TRACKER_REPO` when it isn't passed; without one, the deploy host's service name is sent as a hint). Pass `attach=False` to
 wrap clients yourself instead (below).
+
+### With no line in the app
+
+```
+INFERENCE_TRACKER_DSN="https://<key>@<host>" python -m inference_tracker run uvicorn app:app
+```
+
+It runs the command as it is, with `init()` called before the app's first line, in every Python process the command
+starts (gunicorn's and uvicorn's workers too). The environment says the rest: `INFERENCE_TRACKER_ENVIRONMENT`,
+`INFERENCE_TRACKER_REPO`. Without `INFERENCE_TRACKER_DSN` the command runs untracked, and nothing here can stop it
+from starting. Where the process freezes after the response (below), use `init(..., background=False)` in the code.
+
+### More about init()
 
 The older form, `init(url=..., key=..., app=...)`, still works, with `INFERENCE_TRACKER_URL`,
 `INFERENCE_TRACKER_KEY` and `INFERENCE_TRACKER_APP` winning over it as before.
@@ -101,6 +114,68 @@ Calls aren't named in the code. Each record carries the app's functions that mad
 product. A name already set with `context(call_name="prompt-suggestions")` keeps working.
 
 A result read later, somewhere else, keeps the name its call was made with.
+
+### The user, from sign-in
+
+In a web app, one line gives every request a run of its own and its signed-in user:
+
+```python
+app.add_middleware(inference_tracker.asgi.Middleware)     # FastAPI, Starlette, any ASGI app
+
+MIDDLEWARE = [..., "inference_tracker.django.middleware"]  # Django, after AuthenticationMiddleware
+
+inference_tracker.flask.track(app)                         # Flask
+```
+
+The user is who the framework says is signed in: `request.user` in Django and Starlette (or `request.state.user`),
+Flask-Login's `current_user` or `g.user` in Flask. It's read when the first call is made. Where that isn't enough,
+say it where sign-in is checked:
+
+```python
+async def signed_in(token: str = Depends(oauth2)):
+    user = await check(token)
+    inference_tracker.set_user(user.id, customer_id=user.organization_id)
+    return user
+```
+
+or pass `user=`, a function that finds it: given the request in ASGI apps, nothing in Flask. `customer_id` is the
+company or account the user belongs to; `context(customer_id=..., group_id=...)` takes it too, with `group_id` for a
+team inside it.
+
+A route names its feature. Without one its calls have none: a name is never made up from the address.
+
+```python
+@app.post("/contracts/{id}/review")
+@inference_tracker.context(feature="review-contract")
+async def review(id: str): ...
+```
+
+What `context()` sets inside a request wins over the request's. Streamed answers and background tasks are covered.
+
+## What a run made
+
+```python
+inference_tracker.output("photo_2", type="image", url=photo.url)
+inference_tracker.output("answer", text=answer)
+inference_tracker.output("photo_3", type="image", url=photo.url, delivered=False)  # made, but never shown
+```
+
+The first argument is your own id for the result, one that never changes. The run is the current one, or `run_id`.
+`type` is `text`, `image`, `video`, `audio` or `file`. A file is its address (`https://`, up to 4,000 characters),
+never its bytes; a text keeps up to 64 KB. `created_at` is in seconds since 1970.
+
+## What was sent and what came back
+
+Off by default. To keep each call's input and output on its record:
+
+```python
+inference_tracker.init(DSN, content=True)  # or INFERENCE_TRACKER_CONTENT=1
+```
+
+`INFERENCE_TRACKER_CONTENT=0` turns it off again whatever the code says. Each side is kept up to 64 KB, the longest
+texts losing their middle first. Files are left out, with a note of their type and size
+(`[file left out: image/png, 1200000 bytes]`). Headers are never read, and keys and passwords are taken out. A record
+written to the log because it couldn't be sent has no content.
 
 ## Two projects in one app
 
@@ -234,6 +309,21 @@ reports and the `x-request-id`; Azure's also note the resource. A streamed one i
 without usage, since its answer isn't read. With `attach=False`, watch the session yourself:
 `inference_tracker.openai.track_http(httpx.Client())`.
 
+## Anthropic (the `anthropic` package)
+
+Recorded by `init()`: every client, sync and async, wherever Claude runs. `Anthropic`, Bedrock (`AnthropicBedrock`,
+`AnthropicBedrockMantle`), Vertex AI (`AnthropicVertex`), Microsoft Foundry (`AnthropicFoundry`), and Anthropic's API
+through AWS and Google Cloud (`AnthropicAWS`, `AnthropicGoogleCloud`). With `attach=False`, wrap one:
+`inference_tracker.anthropic.track(anthropic.Anthropic())`.
+
+One record each: `messages.create`, streamed or not, `messages.stream`, `messages.parse`, and each step of a
+`tool_runner`. `input_tokens` is all of the input, with the parts read from and written to the prompt cache beside it
+(one-hour writes apart, since they cost more), then output tokens and web searches. A model the advisor tool asked is
+a call of its own.
+
+A batch is recorded when the app reads its results: one record per message, with `service_tier` "batch", for the
+user, feature and run the batch was made with when the same process reads it. Reading them again adds nothing.
+
 ## Google (the `google-genai` package)
 
 ```python
@@ -341,9 +431,9 @@ request id.
 Each record has: provider, model, the provider's request id, status, error type (the error's class
 name or the provider's code, always a code) and error message (why the call failed, as the provider
 or the exception said it, cut to 2,000 characters; it may quote what the provider said), start time and duration, usage as the provider reports it, and the settings that
-change the price (copied by name, never the whole input), with where the call was billed: a Google
+change the price (copied by name, never the whole input unless the app asks for content), with where the call was billed: a Google
 project, an Azure resource, or for a provider that bills by key (OpenAI), the key's hint, its first 8
-and last 4 characters, as the provider's own key list shows them; never the key. From the context: user, task, and the call
+and last 4 characters, as the provider's own key list shows them; never the key. From the context: user, feature, run, and the call
 that made this one (`parent_provider` and `parent_request_id`, the provider's request id).
 
 ## When the app stops waiting
@@ -352,7 +442,7 @@ When the app cancels a call or a timeout around it runs out (`asyncio.CancelledE
 `asyncio.TimeoutError`, fal_client's timeout while polling), the provider may still be running the
 call, and billing it. So that isn't recorded as a failure:
 
-- A call recorded in one record (OpenAI, Google, LiteLLM, `fal.run`, Modal's `remote()`) gets status
+- A call recorded in one record (OpenAI, Anthropic, Google, LiteLLM, `fal.run`, Modal's `remote()`) gets status
   `cancelled`, with the error's class name as error type.
 - A call with a "start" and a "finish" (fal's queue, Veo, Modal's `spawn()`, Pruna, RunPod's `/run`) gets no finish: the
   start stays open, and a later result fetch or webhook finishes it.

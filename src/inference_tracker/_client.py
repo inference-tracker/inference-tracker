@@ -36,6 +36,7 @@ What a run made (output(), see _output.py) goes the same way, one request each, 
 from __future__ import annotations
 
 import atexit
+import dataclasses
 import json
 import logging
 import os
@@ -562,6 +563,15 @@ def record(r: Record) -> None:
     client = client_of(r.project)
     if client is not None:
         client.record(r)
+
+
+def record_yours(r: Record) -> None:
+    """Records a call the library doesn't know, as `inference_tracker.record(Record(provider=..., model=...))`.
+    Its `input` and `output` are kept only when the app asked for content, and by the same rules."""
+    if r.input is not None or r.output is not None:
+        kept = _content.keep if _keeps_content else lambda _: None
+        r = dataclasses.replace(r, input=kept(r.input), output=kept(r.output))
+    record(r)
 
 
 def _clients() -> list[Client]:

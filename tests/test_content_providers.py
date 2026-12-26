@@ -82,9 +82,20 @@ def test_openai_chat_responses_and_a_stream(records):
 
     def chunk(delta, **extra):
         choice = {"index": 0, "delta": delta, "finish_reason": None, **extra}
-        return {"id": "chatcmpl-2", "object": "chat.completion.chunk", "created": 1, "model": "gpt-6.1", "choices": [choice]}
+        return {
+            "id": "chatcmpl-2",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "gpt-6.1",
+            "choices": [choice],
+        }
 
-    stream = [chunk({"role": "assistant", "content": "Hel"}), chunk({"content": "lo"}), chunk({}, finish_reason="stop"), "[DONE]"]
+    stream = [
+        chunk({"role": "assistant", "content": "Hel"}),
+        chunk({"content": "lo"}),
+        chunk({}, finish_reason="stop"),
+        "[DONE]",
+    ]
     tracked = openai.track(client(Server(chat, stream), cls=sdk.OpenAI))
     messages = [{"role": "user", "content": "Hi"}]
     tracked.chat.completions.create(model="gpt-6.1", messages=messages, extra_headers={"x-secret": "no"})

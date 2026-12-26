@@ -5,13 +5,14 @@
 Off by default: then nothing here runs, and a record has no content. On, a record's `input` is the call's own
 arguments (its messages, prompt, settings) and `output` the answer, as JSON, with:
 
-- files left out: an image, a video, bytes or text in base64 becomes a note of what it was ("[image/png, 1.2 MB]").
-  An address (https://...) is kept, without a signature or key in its query.
+- files left out: an image, a video, bytes or text in base64 becomes a note of what it was
+  ("[file left out: image/png, 1200000 bytes]"). An address (https://...) is kept, without a key in its query.
 - headers and keys left out: a header is never read, a field named like a key ("api_key", "password") is
-  "[removed]", and so is anything that looks like one inside the text.
-- a limit of 64 KB each: the longest texts are cut first, with a note of how much was cut.
+  "[key left out]", and so is anything that looks like one inside the text.
+- a limit of 64 KB each: the longest texts lose their middle first, with a note of how much was cut.
 
-A record that couldn't be sent is written to the app's log without its content.
+A record that couldn't be sent is written to the app's log without its content. The Node library's content.ts does the
+same, rule for rule, and the notes are written the way the server writes and reads them.
 """
 
 from __future__ import annotations
@@ -48,13 +49,13 @@ _SECRET_TEXT = re.compile(
     r"|\bBearer\s+[A-Za-z0-9._~+/=-]{20,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
 )
-# An address's query is taken out when it carries a signature or a key; any other query stays.
-_SIGNED_QUERY = re.compile(
-    r"(https?://[^\s?#'\"<>]+)\?[^\s'\"<>]*?"
-    r"(?:sig|signature|token|key|credential|password|secret)[\w-]*=[^\s'\"<>]*",
+# A parameter of an address that's a key. A signature stays: it opens that one file, and without it nothing shows it.
+_KEY_IN_ADDRESS = re.compile(
+    r"([?&](?:api[-_]?key|key|(?:access|auth|bearer)[-_]?token|token|client[-_]?secret|secret|password)=)"
+    r"[^&\s\"'<>]{6,}",
     re.I,
 )
-REMOVED = "[removed]"
+REMOVED = "[key left out]"
 
 
 def keep(value: Any) -> Any:
@@ -96,13 +97,13 @@ def _plain(value: Any, depth: int) -> Any:
     if isinstance(value, (list, tuple, set, frozenset)):
         items = list(value)
         if len(items) > _MAX_NUMBERS and all(type(v) in (int, float) for v in items[:_MAX_NUMBERS]):
-            return f"[{len(items):,} numbers]"
+            return f"[{len(items)} numbers left out]"
         kept = [_plain(v, depth + 1) for v in items[:_MAX_ITEMS]]
-        return kept + [f"[{len(items) - _MAX_ITEMS:,} more]"] if len(items) > _MAX_ITEMS else kept
+        return kept + [f"[{len(items) - _MAX_ITEMS} items left out]"] if len(items) > _MAX_ITEMS else kept
     if isinstance(value, type):
         return value.__name__  # the class an answer is parsed into
     if hasattr(value, "read"):
-        return "[file]"
+        return note(None, None)
     fields = _fields(value)
     return _object(fields, depth) if fields is not None else f"[{type(value).__name__}]"
 
@@ -163,14 +164,14 @@ def _text(value: str) -> str:
     if "base64," in value:
         value = _DATA_URL.sub(lambda m: note(m[1], len(m[2]) * 3 // 4), value)
     if "://" in value:
-        value = _SIGNED_QUERY.sub(r"\1", value)
+        value = _KEY_IN_ADDRESS.sub(rf"\1{REMOVED}", value)
     return _SECRET_TEXT.sub(REMOVED, value)
 
 
-def note(kind: Any, size: int) -> str:
-    """What stands where a file was: "[image/png, 1.2 MB]"."""
-    amount = f"{size / 1_000_000:.1f} MB" if size >= 1_000_000 else f"{max(1, round(size / 1000))} KB"
-    return f"[{kind if isinstance(kind, str) and kind else 'file'}, {amount}]"
+def note(kind: Any, size: int | None) -> str:
+    """What stands where a file was."""
+    what = kind if isinstance(kind, str) and kind else "unknown type"
+    return f"[file left out: {what}{'' if size is None else f', {size} bytes'}]"
 
 
 def _fit(value: Any) -> Any:
@@ -178,24 +179,29 @@ def _fit(value: Any) -> Any:
     if size(value) <= LIMIT:
         return value
     for longest in (16_000, 4_000, 1_000, 250):
-        value = _shorten(value, longest)
-        if size(value) <= LIMIT:
-            return value
+        shorter = _shorten(value, longest)
+        if size(shorter) <= LIMIT:
+            return shorter
+    value = _shorten(value, 250)
     for most in (200, 50, 10):
-        value = _thin(value, most)
-        if size(value) <= LIMIT:
-            return value
-    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+        thinner = _thin(value, most)
+        if size(thinner) <= LIMIT:
+            return thinner
+    text = json.dumps(_thin(value, 10), ensure_ascii=False, separators=(",", ":"), default=str)
     return cut(text, LIMIT // 4)  # at most 4 bytes a character
 
 
 def cut(text: str, length: int) -> str:
-    return text if len(text) <= length else f"{text[:length]}... [{len(text) - length:,} more characters]"
+    """The beginning and the end, with how much was between them."""
+    half = length // 2
+    if len(text) <= length:
+        return text
+    return f"{text[:half]}\n[{len(text) - 2 * half} characters left out]\n{text[-half:]}"
 
 
 def _shorten(value: Any, longest: int) -> Any:
     if isinstance(value, str):
-        return cut(value, longest) if len(value) > longest + 40 else value  # not again what was just cut
+        return cut(value, longest)
     if isinstance(value, dict):
         return {k: _shorten(v, longest) for k, v in value.items()}
     if isinstance(value, list):
@@ -210,6 +216,6 @@ def _thin(value: Any, most: int) -> Any:
     if isinstance(value, list):
         if len(value) > most:  # the start says what was asked, the end what it came to
             first = most // 4
-            value = [*value[:first], f"[{len(value) - most:,} more]", *value[-(most - first) :]]
+            value = [*value[:first], f"[{len(value) - most} items left out]", *value[-(most - first) :]]
         return [_thin(v, most) for v in value]
     return value
