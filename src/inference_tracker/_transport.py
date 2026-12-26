@@ -32,15 +32,17 @@ class Result:
 
 
 def post(url: str, key: str, body: dict, timeout: float) -> Result:
-    data = gzip.compress(json.dumps(body, allow_nan=False, separators=(",", ":")).encode())
+    data = json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
+    # A batch of records goes gzipped. /api/outputs reads plain JSON, as any app's server sends it.
+    zipped = "records" in body
     request = urllib.request.Request(
         url,
-        data=data,
+        data=gzip.compress(data) if zipped else data,
         method="POST",
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
-            "Content-Encoding": "gzip",
+            **({"Content-Encoding": "gzip"} if zipped else {}),
         },
     )
     try:

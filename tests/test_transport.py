@@ -17,7 +17,8 @@ def server():
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            state["received"].append((dict(self.headers), json.loads(gzip.decompress(body))))
+            plain = gzip.decompress(body) if self.headers.get("Content-Encoding") == "gzip" else body
+            state["received"].append((dict(self.headers), json.loads(plain)))
             self.send_response(state["status"])
             for k, v in state["headers"].items():
                 self.send_header(k, v)
@@ -40,6 +41,12 @@ def test_sends_gzipped_json_with_the_key(server):
     assert headers["Authorization"] == "Bearer secret"
     assert headers["Content-Encoding"] == "gzip"
     assert body == {"records": [{"id": "a"}]}
+
+
+def test_an_output_goes_as_plain_json(server):
+    post(server["url"], "secret", {"run_id": "r1", "text": "Hi"}, timeout=5)
+    headers, body = server["received"][0]
+    assert "Content-Encoding" not in headers and body == {"run_id": "r1", "text": "Hi"}
 
 
 @pytest.mark.parametrize(
