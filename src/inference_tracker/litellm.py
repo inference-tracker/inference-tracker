@@ -346,16 +346,7 @@ def _after(
 
         fields: dict[str, Any] = {}
         if ctx is not None:  # who the call was for when it was made, not whatever is current here
-            fields = {
-                "user_id": ctx.user_id,
-                "run_id": ctx.run_id,
-                "feature": ctx.feature,
-                "properties": dict(ctx.properties),
-                "parent_provider": ctx.parent_provider,
-                "parent_request_id": ctx.parent_request_id,
-                "call_name": ctx.call_name,
-                "code": call.code if call is not None else None,
-            }
+            fields = {**ctx.who(), "code": call.code if call is not None else None}
         started, ended = _seconds(start_time), _seconds(end_time)
         record = Record.new(
             provider or "litellm",
@@ -366,6 +357,8 @@ def _after(
             duration_s=round(ended - started, 3) if started is not None and ended is not None else None,
             units=_units(get(kwargs, "call_type"), response),
             settings=settings,
+            input=_client.keep(lambda: _input(kwargs)),
+            output=_client.keep(lambda: _output(response)) if response is not None else None,
             **fields,
         )
         if stopped:
@@ -383,6 +376,20 @@ def _after(
             with _changed:
                 _recording -= 1
                 _changed.notify_all()
+
+
+def _input(kwargs: Any) -> Any:
+    asked = {name: get(kwargs, name) for name in ("messages", "input", "prompt")}
+    params = get(kwargs, "optional_params")
+    params = params if isinstance(params, dict) else {}
+    return {k: v for k, v in {**asked, **params}.items() if v is not None and k not in ("stream", "stream_options")}
+
+
+def _output(response: Any) -> Any:
+    for name in ("choices", "output", "data"):
+        if (found := get(response, name)) is not None:
+            return {name: found}
+    return None
 
 
 def _bedrock_model(path: str) -> str | None:

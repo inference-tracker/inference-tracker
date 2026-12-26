@@ -102,7 +102,14 @@ def track(client: Any) -> Any:
             if project:
                 settings["gcp_project"] = project
             phase = "start" if path[-1] == "generate_videos" else "call"
-            record = Record.new(provider, kwargs.get("model"), phase=phase, started_at=time.time(), settings=settings)
+            record = Record.new(
+                provider,
+                kwargs.get("model"),
+                phase=phase,
+                started_at=time.time(),
+                settings=settings,
+                input=_client.keep(lambda: {k: v for k, v in kwargs.items() if k != "model"}),
+            )
             return record, time.monotonic()
         except Exception:
             logger.exception("inference_tracker: could not start tracking a google-genai call")
@@ -139,6 +146,7 @@ def track(client: Any) -> Any:
         if error is None:
             record.request_id = get(response, "response_id")
             record.units = _units(response) if embedded is None else _embed_units(response, embedded)
+            record.output = _client.keep(lambda: _output(response))
         _client.record(record)
 
     def _sent(call: tuple[Record, float] | None, operation: Any, error: BaseException | None) -> None:
@@ -209,14 +217,8 @@ def track(client: Any) -> Any:
                 error_message=message,
                 duration_s=round(time.monotonic() - clock, 3),
                 units=units,
-                user_id=start.user_id,
-                run_id=start.run_id,
-                feature=start.feature,
-                properties=dict(start.properties),
-                project=start.project,
-                parent_provider=start.parent_provider,
-                parent_request_id=start.parent_request_id,
-                call_name=start.call_name,
+                output=_client.keep(lambda: videos),
+                **start.who(),
             )
         )
 
@@ -257,6 +259,14 @@ def _outcome(record: Record, error: BaseException | None) -> None:
     record.status = "cancelled" if cancelled(error) else "error"
     record.error_type = code(getattr(error, "status", None)) or error_name(error)
     record.error_message = None if cancelled(error) else error_message(error)
+
+
+def _output(response: Any) -> Any:
+    """What came back: the answer's candidates, images or embeddings, without its ids and usage."""
+    for name in ("candidates", "generated_images", "embeddings"):
+        if (found := get(response, name)) is not None:
+            return {name: found}
+    return None
 
 
 def _units(response: Any) -> dict[str, float]:

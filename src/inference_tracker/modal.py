@@ -121,9 +121,18 @@ def _current_call_id() -> str | None:
 class _Call:
     """The record of one call while this process follows it."""
 
-    def __init__(self, model: str | None, settings: dict[str, Any], started: tuple[float, float] | None = None):
+    def __init__(
+        self,
+        model: str | None,
+        settings: dict[str, Any],
+        started: tuple[float, float] | None = None,
+        input: Any = None,
+    ):
         started_at, self._clock = started or (time.time(), time.monotonic())
-        self.record = Record.new(PROVIDER, model, phase="start", started_at=started_at, settings=dict(settings))
+        self.record = Record.new(
+            PROVIDER, model, phase="start", started_at=started_at, settings=dict(settings), input=_client.keep(input)
+        )
+        self.answer: Any = None  # what came back, when the app keeps content
         self.done = False
 
     def spawned(self, call_id: Any) -> None:
@@ -145,14 +154,8 @@ class _Call:
                 error_type=error_type,
                 error_message=message if error_type and error_type != "cancelled" else None,
                 duration_s=self._elapsed(),
-                user_id=start.user_id,
-                run_id=start.run_id,
-                feature=start.feature,
-                properties=dict(start.properties),
-                project=start.project,
-                parent_provider=start.parent_provider,
-                parent_request_id=start.parent_request_id,
-                call_name=start.call_name,
+                output=_client.keep(self.answer) if error_type is None else None,
+                **start.who(),
             )
         )
 
@@ -168,17 +171,18 @@ class _Call:
         r.status, r.error_type = ("cancelled" if stopped else "error" if error_type else "ok"), error_type
         r.error_message = message if error_type and not stopped else None
         r.duration_s = self._elapsed()
+        r.output = _client.keep(self.answer) if error_type is None else None
         _client.record(r)
 
     def _elapsed(self) -> float:
         return round(time.monotonic() - self._clock, 3)
 
 
-def _start(model: str, settings: dict[str, Any]) -> _Call | None:
+def _start(model: str, settings: dict[str, Any], args: tuple, kwargs: dict[str, Any]) -> _Call | None:
     if not _client.active():
         return None
     try:
-        return _Call(model, settings)
+        return _Call(model, settings, input=[*args, kwargs] if args and kwargs else kwargs or list(args))
     except Exception:
         logger.exception("inference_tracker: could not start tracking a Modal call")
         return None
@@ -189,17 +193,19 @@ def _start(model: str, settings: dict[str, Any]) -> _Call | None:
 
 class _Method:
     """Stands in for one of modal's methods: called as it is, or awaited through .aio, like the original.
-    `before()` runs first; `after(state, result, error)` runs when the call returns (and gives back what the
-    app gets) or raises."""
+    `before(args, kwargs)` runs first; `after(state, result, error)` runs when the call returns (and gives back
+    what the app gets) or raises."""
 
-    def __init__(self, method: Any, before: Callable[[], Any], after: Callable[[Any, Any, BaseException | None], Any]):
+    def __init__(
+        self, method: Any, before: Callable[[tuple, dict], Any], after: Callable[[Any, Any, BaseException | None], Any]
+    ):
         self._method, self._before, self._after = method, before, after
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._method, name)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        state = _safe(self._before)
+        state = _safe(self._before, args, kwargs)
         try:
             result = self._method(*args, **kwargs)
         except BaseException as e:
@@ -208,7 +214,7 @@ class _Method:
         return self._done(state, result)
 
     async def aio(self, *args: Any, **kwargs: Any) -> Any:
-        state = _safe(self._before)
+        state = _safe(self._before, args, kwargs)
         try:
             result = await self._method.aio(*args, **kwargs)
         except BaseException as e:
@@ -236,17 +242,21 @@ class _Function:
     def __repr__(self) -> str:
         return f"<tracked {self._function!r}>"
 
+    def _before(self, args: tuple, kwargs: dict[str, Any]) -> _Call | None:
+        return _start(self._model, self._settings, args, kwargs)
+
     @property
     def remote(self) -> _Method:
         def after(call: _Call | None, result: Any, error: BaseException | None) -> Any:
             if call is not None:
                 if error is None:
+                    call.answer = result
                     call.completed(None, None)
                 else:
                     call.completed(None, error_name(error), cancelled(error), error_message(error))
             return result
 
-        return _Method(self._function.remote, lambda: _start(self._model, self._settings), after)
+        return _Method(self._function.remote, self._before, after)
 
     @property
     def spawn(self) -> _Method:
@@ -259,7 +269,7 @@ class _Function:
             call.spawned(getattr(function_call, "object_id", None))
             return _FunctionCall(function_call, call)
 
-        return _Method(self._function.spawn, lambda: _start(self._model, self._settings), after)
+        return _Method(self._function.spawn, self._before, after)
 
     def with_options(self, **options: Any) -> _Function:
         settings = dict(self._settings)
@@ -288,12 +298,13 @@ class _FunctionCall:
             if cancelled(error):
                 return result
             if error is None:
+                self._call.answer = result
                 self._call.finish(None)
             else:
                 self._call.finish(error_name(error), error_message(error))
             return result
 
-        return _Method(self._function_call.get, lambda: None, after)
+        return _Method(self._function_call.get, lambda args, kwargs: None, after)
 
     @property
     def cancel(self) -> _Method:
@@ -302,7 +313,7 @@ class _FunctionCall:
                 self._call.finish("cancelled")
             return result
 
-        return _Method(self._function_call.cancel, lambda: None, after)
+        return _Method(self._function_call.cancel, lambda args, kwargs: None, after)
 
 
 # --- over HTTP ---------------------------------------------------------------------------------------
@@ -343,13 +354,13 @@ class _HttpWatcher:
         return host.endswith(HOST_SUFFIX)
 
     def wants_body(self, ex: _http.Exchange) -> bool:
-        return ex.status >= 400  # a failed answer's body says why
+        return ex.status >= 400 or _client.keeps_content()  # a failed answer's body says why
 
     def failed(self, ex: _http.Exchange) -> None:
         call_id = _param(ex.query)  # a redirected request's call id, in its URL
         with _redirected_lock:
             started = _redirected.pop(call_id, None) if call_id else None
-        call = _Call(self.model(ex.host), {}, started or (ex.started_at, ex.clock))
+        call = _Call(self.model(ex.host), {}, started or (ex.started_at, ex.clock), _client.keep(ex.request_json))
         call.completed(call_id, _http.error_type(ex), cancelled(ex.error), _http.error_message(ex))
 
     def seen(self, ex: _http.Exchange) -> None:
@@ -364,7 +375,8 @@ class _HttpWatcher:
             return
         with _redirected_lock:
             started = _redirected.pop(call_id, None) if call_id else None
-        call = _Call(self.model(ex.host), {}, started or (ex.started_at, ex.clock))
+        call = _Call(self.model(ex.host), {}, started or (ex.started_at, ex.clock), _client.keep(ex.request_json))
+        call.answer = ex.body
         call.completed(call_id or None, None if ex.ok else f"http_{ex.status}", message=_http.error_message(ex))
 
     def model(self, host: str) -> str:

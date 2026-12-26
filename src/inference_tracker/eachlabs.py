@@ -76,11 +76,24 @@ MEDIA = {
     "input_audios": ("audio", "audio_url"),
 }
 # The ended prediction's metrics, as units.
-METRICS = {"cost": "cost_usd", "billed_seconds": "billed_seconds", "predict_time": "predict_seconds", "output_gb": "output_gb"}
+METRICS = {
+    "cost": "cost_usd",
+    "billed_seconds": "billed_seconds",
+    "predict_time": "predict_seconds",
+    "output_gb": "output_gb",
+}
 # Predictions created and not seen ended yet, by id, shared by every watched session. Beyond this many, the oldest
 # is forgotten.
 MAX_OPEN = 1000
-_ENDED = {"success": None, "succeeded": None, "completed": None, "error": "error", "failed": "error", "cancelled": "cancelled", "canceled": "cancelled"}
+_ENDED = {
+    "success": None,
+    "succeeded": None,
+    "completed": None,
+    "error": "error",
+    "failed": "error",
+    "cancelled": "cancelled",
+    "canceled": "cancelled",
+}
 
 _CREATE = re.compile(r"^/v\d+/prediction/?$")
 _STATUS = re.compile(r"^/v\d+/prediction/(?P<id>[^/]+)/?$")
@@ -108,9 +121,14 @@ def track_http(client: Any, *, settings: Iterable[str] = SETTINGS) -> Any:
 class _Call:
     """The record of one prediction while this process follows it."""
 
-    def __init__(self, model: str | None, settings: dict[str, Any], units: dict[str, float], started: tuple):
+    def __init__(
+        self, model: str | None, settings: dict[str, Any], units: dict[str, float], started: tuple, input: Any = None
+    ):
         started_at, self._clock = started
-        self.record = Record.new(PROVIDER, model, phase="start", started_at=started_at, settings=settings)
+        self.record = Record.new(
+            PROVIDER, model, phase="start", started_at=started_at, settings=settings, input=_client.keep(input)
+        )
+        self.answer: Any = None  # what came back, when the app keeps content
         self.units = units
         self.done = False
 
@@ -139,15 +157,9 @@ class _Call:
                 error_type=error_type,
                 error_message=message if error_type and error_type != "cancelled" else None,
                 duration_s=self._elapsed(),
+                output=_client.keep(self.answer) if error_type is None else None,
                 units={**self.units, **metrics},
-                user_id=start.user_id,
-                run_id=start.run_id,
-                feature=start.feature,
-                properties=dict(start.properties),
-                project=start.project,
-                parent_provider=start.parent_provider,
-                parent_request_id=start.parent_request_id,
-                call_name=start.call_name,
+                **start.who(),
             )
         )
 
@@ -161,6 +173,7 @@ class _Call:
         r.status, r.error_type = ("cancelled" if stopped else "error" if error_type else "ok"), error_type
         r.error_message = message if error_type and not stopped else None
         r.duration_s, r.units = self._elapsed(), dict(self.units)
+        r.output = _client.keep(self.answer) if error_type is None else None
         _client.record(r)
 
     def _elapsed(self) -> float:
@@ -196,6 +209,7 @@ class _HttpWatcher:
             if call is not None and status in _ENDED:
                 error_type = _ENDED[status]
                 message = error_message(ex.body) if error_type == "error" else None
+                call.answer = ex.body.get("output")
                 call.finish(error_type, _metrics(ex.body.get("metrics")), message)
 
     def failed(self, ex: _http.Exchange) -> None:
@@ -216,7 +230,7 @@ class _HttpWatcher:
             units = {name: n for name, keys in MEDIA.items() if (n := sum(_count(data.get(k)) for k in keys))}
             model = body.get("model")
             model = model if isinstance(model, str) and model else None
-            return _Call(model, settings, units, (ex.started_at, ex.clock))
+            return _Call(model, settings, units, (ex.started_at, ex.clock), data)
         except Exception:
             logger.exception("inference_tracker: could not start tracking an eachlabs call")
             return None

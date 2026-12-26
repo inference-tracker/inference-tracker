@@ -343,14 +343,42 @@ class _Stream:
         self.stream = stream
         self.answer: dict[str, Any] = {}
         self.images = 0
+        self.choices: dict[int, dict[str, Any]] = {}  # the text and tool calls so far, when the app keeps content
         self.error_type: str | None = None
         self.error_message: str | None = None
         self.done = False
+
+    def _gather(self, item: Any) -> None:
+        for choice in get(item, "choices") or []:
+            so_far = self.choices.setdefault(get(choice, "index") or 0, {"content": [], "tool_calls": {}})
+            delta = get(choice, "delta")
+            if isinstance(get(delta, "content"), str):
+                so_far["content"].append(get(delta, "content"))
+            for part in get(delta, "tool_calls") or []:
+                tool = so_far["tool_calls"].setdefault(get(part, "index") or 0, {"name": None, "arguments": []})
+                tool["name"] = get(part, "function", "name") or tool["name"]
+                tool["arguments"].append(get(part, "function", "arguments") or "")
+            so_far["finish_reason"] = get(choice, "finish_reason") or so_far.get("finish_reason")
+
+    def _gathered(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "index": i,
+                "content": "".join(c["content"]) or None,
+                "tool_calls": [{**t, "arguments": "".join(t["arguments"])} for t in c["tool_calls"].values()] or None,
+                "finish_reason": c.get("finish_reason"),
+            }
+            for i, c in sorted(self.choices.items())
+        ]
 
     def see(self, item: Any) -> None:
         try:
             kind = get(item, "type")
             response = get(item, "response")  # a Responses event that carries the whole response
+            if _client.keeps_content():
+                self._gather(item)
+                if isinstance(get(response, "output"), list) and get(response, "output"):
+                    self.answer["output"] = get(response, "output")
             for source in (item, response):
                 for name in ("id", "model", "usage"):
                     value = get(source, name)
@@ -386,6 +414,8 @@ class _Stream:
             pass
         if self.path[0] == "images":
             self.answer["data"] = [None] * self.images
+        if self.choices:
+            self.answer["choices"] = self._gathered()
         _end(self.call, self.path, self.answer, error, self.error_type, self.error_message)
 
     def read(self, source: Any) -> Any:
@@ -497,6 +527,9 @@ def _where(client: Any) -> _Where:
         if "azure" in type(client).__name__.lower() or host.endswith(".azure.com"):
             resource = host.split(".")[0]
             return _Where(AZURE, {"azure_resource": resource} if resource else {})
+        if host == "api.anthropic.com":  # Anthropic's OpenAI-compatible endpoint: Anthropic's bill
+            hint = key_hint(getattr(client, "api_key", None))
+            return _Where("anthropic", {"key_hint": hint} if hint else {})
     except Exception:
         logger.debug("inference_tracker: could not read the openai client's base_url", exc_info=True)
     hint = key_hint(getattr(client, "api_key", None))
@@ -536,7 +569,11 @@ def _start(where: _Where, kwargs: dict[str, Any]) -> _Call | None:
         if where.provider == VERTEX:
             model = _vertex_model(model)
         record = Record.new(
-            where.provider, str(model) if model is not None else None, started_at=time.time(), settings=settings
+            where.provider,
+            str(model) if model is not None else None,
+            started_at=time.time(),
+            settings=settings,
+            input=_client.keep(lambda: {k: v for k, v in kwargs.items() if k not in _NOT_INPUT and _given(v)}),
         )
         call = _Call(record, time.monotonic())
         if where.provider == VERTEX:
@@ -549,6 +586,25 @@ def _start(where: _Where, kwargs: dict[str, Any]) -> _Call | None:
     except Exception:
         logger.exception("inference_tracker: could not start tracking an openai call")
         return None
+
+
+# Arguments that say how to send the request, not what is asked.
+_NOT_INPUT = frozenset({"model", "stream", "stream_options", "timeout", "extra_headers", "extra_query", "extra_body"})
+# Parts of an answer that are on the record already, or say nothing about what came back.
+_NOT_OUTPUT = frozenset(
+    {"id", "model", "usage", "object", "created", "created_at", "completed_at", "system_fingerprint", "service_tier"}
+)
+
+
+def _output(response: Any) -> Any:
+    """What came back: a chat completion's choices, a response's output, images (as notes of their size)..."""
+    kept = get(response, "output")
+    if isinstance(kept, list):  # the Responses API repeats the whole request around it
+        return kept
+    from ._content import _fields
+
+    fields = response if isinstance(response, dict) else _fields(response)
+    return {k: v for k, v in (fields or {}).items() if k not in _NOT_OUTPUT}
 
 
 def _given(value: Any) -> bool:
@@ -609,6 +665,7 @@ def _end(
             record.units = _units(path, response)
             if record.provider == VERTEX:
                 record.units = _as_vertex(record.units, get(response, "usage", "total_tokens"), call)
+            record.output = _client.keep(lambda: _output(response))
         _client.record(record)
     except Exception:
         logger.exception("inference_tracker: could not record an openai call")

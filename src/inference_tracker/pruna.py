@@ -114,9 +114,14 @@ def track_http(client: Any, *, settings: Iterable[str] = SETTINGS) -> Any:
 class _Call:
     """The record of one prediction while this process follows it."""
 
-    def __init__(self, model: str | None, settings: dict[str, Any], units: dict[str, float], started: tuple):
+    def __init__(
+        self, model: str | None, settings: dict[str, Any], units: dict[str, float], started: tuple, input: Any = None
+    ):
         started_at, self._clock = started
-        self.record = Record.new(PROVIDER, model, phase="start", started_at=started_at, settings=settings)
+        self.record = Record.new(
+            PROVIDER, model, phase="start", started_at=started_at, settings=settings, input=_client.keep(input)
+        )
+        self.answer: Any = None  # what came back, when the app keeps content
         self.units = units
         self.done = False
 
@@ -145,15 +150,9 @@ class _Call:
                 error_type=error_type,
                 error_message=message if error_type and error_type != "cancelled" else None,
                 duration_s=self._elapsed(),
+                output=_client.keep(self.answer) if error_type is None else None,
                 units=dict(self.units),
-                user_id=start.user_id,
-                run_id=start.run_id,
-                feature=start.feature,
-                properties=dict(start.properties),
-                project=start.project,
-                parent_provider=start.parent_provider,
-                parent_request_id=start.parent_request_id,
-                call_name=start.call_name,
+                **start.who(),
             )
         )
 
@@ -169,6 +168,7 @@ class _Call:
         r.status, r.error_type = ("cancelled" if stopped else "error" if error_type else "ok"), error_type
         r.error_message = message if error_type and not stopped else None
         r.duration_s, r.units = self._elapsed(), dict(self.units)
+        r.output = _client.keep(self.answer) if error_type is None else None
         _client.record(r)
 
     def _elapsed(self) -> float:
@@ -201,6 +201,7 @@ class _HttpWatcher:
             call = _peek(request_id)
             status = ex.body.get("status")
             if call is not None and status in _ENDED:
+                call.answer = _answer(ex.body)
                 call.finish(_ENDED[status], _failure(ex.body, _ENDED[status]))
 
     def failed(self, ex: _http.Exchange) -> None:
@@ -217,7 +218,7 @@ class _HttpWatcher:
             settings = {k: data[k] for k in self.settings if data.get(k) is not None}
             units = {name: n for name, keys in MEDIA.items() if (n := sum(_count(data.get(k)) for k in keys))}
             model = model if isinstance(model, str) and model else None
-            return _Call(model, settings, units, (ex.started_at, ex.clock))
+            return _Call(model, settings, units, (ex.started_at, ex.clock), data)
         except Exception:
             logger.exception("inference_tracker: could not start tracking a Pruna call")
             return None
@@ -237,6 +238,7 @@ class _HttpWatcher:
         request_id = request_id if isinstance(request_id, str) and request_id else None
         status = body.get("status")
         if status in _ENDED:  # Try-Sync: the finished result (no id in it, as Pruna documents it)
+            call.answer = _answer(body)
             call.completed(request_id, _ENDED[status], message=_failure(body, _ENDED[status]))
         elif request_id is not None:
             call.submitted(request_id)
@@ -250,6 +252,11 @@ def _route(ex: _http.Exchange) -> tuple[str | None, str | None]:
     if ex.method == "GET" and match is not None:
         return "status", match["id"]
     return None, None
+
+
+def _answer(body: Mapping[str, Any]) -> Any:
+    """What a finished prediction made: its output, or the addresses Pruna gives for it."""
+    return {k: v for k, v in body.items() if k not in ("id", "status", "error", "metrics", "message") and v}
 
 
 def _failure(body: Any, error_type: str | None) -> str | None:

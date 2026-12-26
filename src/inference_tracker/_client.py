@@ -26,6 +26,11 @@ Failures never reach the app. Every record ends up either delivered or in the lo
 - When the queue is full (the server has been down a long time), the oldest record is logged and dropped.
 Every batch tells the server how many records weren't delivered since the last one that got
 through (`lost`). Each record has its own id, so a record sent twice is stored once.
+
+The background thread starts with the first record, and again in a forked child (gunicorn's and Celery's workers):
+a thread doesn't survive a fork, and what waited in the parent is the parent's to send.
+
+What a run made (output(), see _output.py) goes the same way, one request each, to /api/outputs on the same host.
 """
 
 from __future__ import annotations
@@ -36,13 +41,15 @@ import logging
 import os
 import random
 import re
+import sys
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
+from . import _content
 from . import _transport as transport
 from ._record import Record
 from ._version import __version__
@@ -67,12 +74,18 @@ _SERVICE_ENV = (
 
 
 def clean_repo(repo: Any) -> str | None:
-    """"owner/name" from what init() was given (a GitHub address or a name ending in .git works too), else None."""
+    """ "owner/name" from what init() was given (a GitHub address or a name ending in .git works too), else None."""
     if not isinstance(repo, str):
         return None
     name = re.sub(r"^(?:https?://|git@)?github\.com[/:]", "", repo.strip())
     name = re.sub(r"\.git$", "", name).strip("/")
     return name if _REPO.match(name) else None
+
+
+# Content is held to these: what waits in memory, and one request's size. A record past the first goes without its own.
+_MAX_HELD = 32 * 1024 * 1024
+_MAX_BATCH = 4 * 1024 * 1024
+_MAX_OUTPUTS = 1000  # outputs waiting to be sent
 
 
 def host_service() -> str | None:
@@ -110,35 +123,72 @@ class Client:
         self.flush_timeout, self.flush_pause = flush_timeout, flush_pause
         self._post = post
         self._paused_until = 0.0  # time.monotonic() before which flush() doesn't try: the last one failed
+        self.outputs_url = urljoin(url, "outputs")  # /api/ingest's neighbour
+        self._background = background
+        self.reset()
+
+    def reset(self) -> None:
+        """Empty, with its own locks: at the start, and in a forked child, where the parent's thread is gone and one of
+        its locks may have been held."""
         self._queue: deque[dict[str, Any]] = deque()
-        self._lock = threading.Lock()  # guards the queue and the counter
+        self._outputs: deque[dict[str, Any]] = deque()
+        self._sizes: dict[str, int] = {}  # bytes of content of each waiting record that has some, by record id
+        self._lock = threading.Lock()  # guards the queues and the counter
         self.lost = 0  # records not delivered since the last batch that got through (reported, then reset)
         self._logged: set[str] = set()  # ids already written to the log, so a retried batch isn't logged twice
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        if background:
+
+    def _start(self) -> None:
+        """The background thread, with the first record. Called with the lock held."""
+        if not self._background or self._thread is not None or self._stop.is_set():
+            return
+        try:
             self._thread = threading.Thread(target=self._run, name="inference_tracker", daemon=True)
             self._thread.start()
+        except RuntimeError:  # the interpreter is shutting down: shutdown() sends what's left
+            return
+        # A multiprocessing child ends without running atexit, only its own finalizers.
+        process, util = sys.modules.get("multiprocessing.process"), sys.modules.get("multiprocessing.util")
+        if process is not None and util is not None and process.parent_process() is not None:
+            util.Finalize(None, self.shutdown, exitpriority=10)
 
     # --- adding -------------------------------------------------------------------------
 
     def record(self, record: Record) -> None:
         try:
             wire = record.to_wire()
+            size = _content.size([wire.get("input"), wire.get("output")]) if "input" in wire or "output" in wire else 0
             with self._lock:
                 overflow = [self._queue.popleft()] if len(self._queue) >= self.max_queue else []  # oldest first
+                for old in overflow:
+                    self._sizes.pop(old["id"], None)
+                if size and sum(self._sizes.values()) + size > _MAX_HELD:
+                    wire = _without_content(wire)
+                elif size:
+                    self._sizes[wire["id"]] = size
                 self._queue.append(wire)
                 full = len(self._queue) >= self.batch_size
+                self._start()
             self._drop(overflow)
             if full:
                 self._wake.set()
         except Exception:
             logger.exception("inference_tracker: could not queue a record")
 
+    def output(self, body: dict[str, Any]) -> None:
+        """Queues something a run made (see _output.py)."""
+        with self._lock:
+            dropped = self._outputs.popleft() if len(self._outputs) >= _MAX_OUTPUTS else None
+            self._outputs.append(body)
+            self._start()
+        if dropped is not None:
+            logger.warning("inference_tracker: too many outputs waiting; the oldest isn't sent")
+
     def pending(self) -> int:
         with self._lock:
-            return len(self._queue)
+            return len(self._queue) + len(self._outputs)
 
     # --- sending ------------------------------------------------------------------------
 
@@ -195,7 +245,7 @@ class Client:
                 return self.pending() == 0  # out of time: what's left stays queued
             batch = self._take()
             if not batch:
-                return True
+                return self._send_outputs(deadline, mode)
             if not self._send(batch, deadline, mode):
                 # Not sent in time: log it (once) and keep it at the front for the next try.
                 self._log_unsent(batch)
@@ -218,7 +268,7 @@ class Client:
             if result.outcome == "sent":
                 with self._lock:
                     self.lost -= lost
-                    self._logged.difference_update(w["id"] for w in batch)
+                    self._done_with(batch)
                     self._paused_until = 0.0  # the server is back: flushes try again
                 return True
             if result.outcome == "rejected":
@@ -228,30 +278,74 @@ class Client:
                 self._log_unsent(batch)
                 with self._lock:
                     self.lost += len(batch)
-                    self._logged.difference_update(w["id"] for w in batch)
+                    self._done_with(batch)
                 return True
-            if mode == "flush":
-                return False  # in the app's request: never wait on a busy server, the next flush tries again
-            wait = result.retry_after if result.retry_after is not None else delay * random.uniform(1.0, 1.5)
-            if wait > _left(deadline):
+            if not self._wait(result, delay, deadline, mode):
                 return False
-            if mode == "background":
-                if self._stop.wait(wait):  # shutting down: hand the batch back to shutdown's flush
-                    return False
-            else:
-                time.sleep(wait)
             delay = min(delay * 2, 30.0)
+
+    def _wait(self, result: transport.Result, delay: float, deadline: float, mode: str) -> bool:
+        """Waits before the next try. False when there isn't one: in a flush (in the app's request: never wait on a busy
+        server, the next flush tries again), out of time, or shutting down (shutdown() sends the rest)."""
+        if mode == "flush":
+            return False
+        wait = result.retry_after if result.retry_after is not None else delay * random.uniform(1.0, 1.5)
+        if wait > _left(deadline):
+            return False
+        if mode == "background":
+            return not self._stop.wait(wait)
+        time.sleep(wait)
+        return True
+
+    def _send_outputs(self, deadline: float, mode: str) -> bool:
+        """The outputs waiting, one request each. True when none is left."""
+        delay = self.first_retry_delay
+        while _left(deadline) > 0:
+            with self._lock:
+                body = self._outputs.popleft() if self._outputs else None
+            if body is None:
+                return True
+            result = self._post(self.outputs_url, self.key, body, min(self.request_timeout, _left(deadline)))
+            if result.outcome == "sent":
+                delay = self.first_retry_delay
+                continue
+            if result.outcome == "rejected":
+                logger.warning("inference_tracker: an output was refused (HTTP %s)", result.status)
+                continue
+            with self._lock:
+                self._outputs.appendleft(body)
+            if not self._wait(result, delay, deadline, mode):
+                return False
+            delay = min(delay * 2, 30.0)
+        with self._lock:
+            return not self._outputs
 
     # --- queue helpers ------------------------------------------------------------------
 
+    def _done_with(self, batch: list[dict[str, Any]]) -> None:
+        for wire in batch:
+            self._logged.discard(wire["id"])
+            self._sizes.pop(wire["id"], None)
+
     def _take(self) -> list[dict[str, Any]]:
         with self._lock:
-            return [self._queue.popleft() for _ in range(min(self.batch_size, len(self._queue)))]
+            # A long queue (the results of a big batch job, a server that was down) goes in bigger requests.
+            most = self.batch_size if len(self._queue) < 10 * self.batch_size else 5 * self.batch_size
+            batch: list[dict[str, Any]] = []
+            size = 0
+            while self._queue and len(batch) < most:
+                size += self._sizes.get(self._queue[0]["id"], 0)
+                if batch and size > _MAX_BATCH:
+                    break
+                batch.append(self._queue.popleft())
+            return batch
 
     def _put_back(self, batch: list[dict[str, Any]]) -> None:
         with self._lock:
             self._queue.extendleft(reversed(batch))
             overflow = [self._queue.popleft() for _ in range(max(0, len(self._queue) - self.max_queue))]
+            for wire in overflow:
+                self._sizes.pop(wire["id"], None)
         self._drop(overflow)
 
     def _drop(self, wires: list[dict[str, Any]]) -> None:
@@ -267,7 +361,11 @@ class Client:
             new = [w for w in wires if w["id"] not in self._logged]
             self._logged.update(w["id"] for w in new)
         for wire in new:
-            logger.warning("inference_tracker.unsent %s", json.dumps(wire, separators=(",", ":")))
+            logger.warning("inference_tracker.unsent %s", json.dumps(_without_content(wire), separators=(",", ":")))
+
+
+def _without_content(wire: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in wire.items() if k not in ("input", "output")}
 
 
 def _left(deadline: float) -> float:
@@ -291,6 +389,9 @@ _before_flush: list[Callable[[float], None]] = []
 # key in it. Set in this variable, it wins over what the code passes.
 DSN_ENV = "INFERENCE_TRACKER_DSN"
 DEFAULT_PATH = "/api/ingest"
+# "1" keeps each call's input and output on its record, "0" never does; set, it wins over what the code passes.
+CONTENT_ENV = "INFERENCE_TRACKER_CONTENT"
+_keeps_content = False
 _unrouted: set[str] = set()  # projects without a string, said once each
 
 
@@ -311,7 +412,11 @@ def _project_dsns(projects: Any) -> dict[str, tuple[str, str]]:
             logger.warning("inference_tracker: %s isn't a https://<key>@<host> string; ignored", project_env(name))
         dsn = dsn or parse_dsn(value)
         if dsn is None:
-            logger.warning("inference_tracker: project %r has no https://<key>@<host> string (or %s); its calls won't be sent", name, project_env(name))
+            logger.warning(
+                "inference_tracker: project %r has no https://<key>@<host> string (or %s); its calls won't be sent",
+                name,
+                project_env(name),
+            )
             continue
         found[name] = dsn
     return found
@@ -338,6 +443,7 @@ def init(
     app: str | None = None,
     environment: str | None = None,
     repo: str | None = None,
+    content: bool = False,
     **options: Any,
 ) -> Client | None:
     """Starts sending.
@@ -368,8 +474,11 @@ def init(
             ...  # sent with the support project's key
 
     INFERENCE_TRACKER_DSN_SUPPORT (the name in capitals, other characters as _) wins over the string passed for
-    it. A call in a project without a string is not sent at all, never with another project's key."""
-    global _client, _settings, _projects
+    it. A call in a project without a string is not sent at all, never with another project's key.
+
+    content=True also keeps what was sent and what came back on each record, without files and keys: see _content.py.
+    Off by default. INFERENCE_TRACKER_CONTENT, when set, wins ("1" on, "0" off)."""
+    global _client, _settings, _projects, _keeps_content
     attach = options.pop("attach", True)
     project_dsns = _project_dsns(options.pop("projects", None))
     env_dsn = os.environ.get(DSN_ENV)
@@ -389,19 +498,26 @@ def init(
     repo = clean_repo(given)
     if given and repo is None:
         logger.warning("inference_tracker: repo %r isn't an owner/name; ignored", given)
+    switch = os.environ.get(CONTENT_ENV, "").strip().lower()
+    content = switch in ("1", "true", "yes", "on") if switch else bool(content)
     main = (url, key, app, environment, repo, options) if url and key and (app or dsn is not None) else None
-    settings = (main, sorted(project_dsns.items()), environment, repo, options) if main or project_dsns else None
+    settings = None
+    if main or project_dsns:
+        settings = (main, sorted(project_dsns.items()), environment, repo, content, options)
     with _client_lock:
         if settings == _settings and (settings is None or _client is not None or _projects):
             return _client  # the same values again: nothing to do (and, without values, said once already)
         old = [c for c in (_client, *_projects.values()) if c is not None]
         try:
             _client = Client(url, key, app or "", environment, repo=repo, **options) if main is not None else None  # type: ignore[arg-type]
-            _projects = {name: Client(u, k, "", environment, repo=repo, **options) for name, (u, k) in project_dsns.items()}
+            _projects = {
+                name: Client(u, k, "", environment, repo=repo, **options) for name, (u, k) in project_dsns.items()
+            }
         except Exception:
             logger.exception("inference_tracker: could not start; records won't be sent")
             _client, _projects = None, {}
         _settings = settings if _client is not None or _projects else None
+        _keeps_content = content
         new = _client
         started = _client is not None or bool(_projects)
     if settings is None:
@@ -422,14 +538,30 @@ def active() -> bool:
     return _client is not None or bool(_projects)
 
 
+def keep(value: Any) -> Any:
+    """A record's `input` or `output` from what a wrapper has: None unless the app asked for content."""
+    return _content.keep(value() if callable(value) else value) if _keeps_content and active() else None
+
+
+def keeps_content() -> bool:
+    """Whether the wrappers should gather what was sent and what came back."""
+    return _keeps_content and active()
+
+
+def client_of(project: str | None) -> Client | None:
+    """The client a project's records go through. None, said once, for a project without a string."""
+    client = _projects.get(project) if project else _client
+    if client is None and project and active() and project not in _unrouted:
+        _unrouted.add(project)
+        logger.warning("inference_tracker: no string for project %r; its calls aren't sent", project)
+    return client
+
+
 def record(r: Record) -> None:
     """Queues a record with its project's client. One in a project without a string is dropped (said once)."""
-    client = _projects.get(r.project) if r.project else _client
+    client = client_of(r.project)
     if client is not None:
         client.record(r)
-    elif r.project and active() and r.project not in _unrouted:
-        _unrouted.add(r.project)
-        logger.warning("inference_tracker: no string for project %r; its calls aren't sent", r.project)
 
 
 def _clients() -> list[Client]:
@@ -473,4 +605,14 @@ def _wait_for_late_records(deadline: float) -> None:
             logger.exception("inference_tracker: waiting for records before a flush failed")
 
 
+def _in_forked_child() -> None:
+    global _client_lock
+    _client_lock = threading.Lock()
+    transport.forked = True
+    for c in _clients():
+        c.reset()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_in_forked_child)
 atexit.register(shutdown)

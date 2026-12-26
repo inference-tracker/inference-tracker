@@ -148,6 +148,7 @@ def webhook(body: Any, *, model: str | None = None) -> Record | None:
             status="ok" if ok else "error",
             error_type=None if ok else _webhook_error_type(body),
             error_message=None if ok else _webhook_error_message(body),
+            output=_client.keep(body.get("payload")) if ok else None,
         )
         _client.record(record)
     except Exception:
@@ -277,7 +278,9 @@ class _Call:
             phase="start",
             started_at=started_at,
             settings={k: arguments[k] for k in settings if k in arguments},
+            input=_client.keep(arguments),
         )
+        self.answer: Any = None  # what came back, when the app keeps content
         self.units: dict[str, float] = {}  # fal's metrics (inference_seconds) and billing headers
         self.envelope = False  # submitted over plain HTTP asking for a workflow's {output, nodes}
         self.done = False
@@ -313,25 +316,15 @@ class _Call:
                 error_message=message if error_type and error_type != "cancelled" else None,
                 duration_s=self._elapsed(),
                 units=self._units(),
-                user_id=start.user_id,
-                run_id=start.run_id,
-                feature=start.feature,
-                properties=dict(start.properties),
-                project=start.project,
-                parent_provider=start.parent_provider,
-                parent_request_id=start.parent_request_id,
-                call_name=start.call_name,
+                output=_client.keep(result if result is not None else self.answer) if error_type is None else None,
+                **start.who(),
             )
         )
         if result is not None:
             _record_steps(
                 result,
                 start.request_id,
-                user_id=start.user_id,
-                run_id=start.run_id,
-                feature=start.feature,
-                properties=dict(start.properties),
-                call_name=start.call_name,
+                **{k: v for k, v in start.who().items() if not k.startswith("parent_")},  # the run is its parent
             )
 
     def completed(
@@ -347,6 +340,7 @@ class _Call:
         r.status, r.error_type = ("cancelled" if stopped else "error" if error_type else "ok"), error_type
         r.error_message = message if error_type and not stopped else None
         r.duration_s, r.units = self._elapsed(), self._units()
+        r.output = _client.keep(self.answer) if error_type is None else None
         _client.record(r)
 
     def _elapsed(self) -> float:
@@ -531,7 +525,7 @@ class _Client:
         except BaseException as e:
             self._ran(call, token, e)
             raise
-        self._ran(call, token, None)
+        self._ran(call, token, None, result)
         return result
 
     def result(self, application: str, request_id: str) -> Any:
@@ -585,10 +579,13 @@ class _Client:
         else:
             _safe(self._tracker.finish, call, _error_type(error), None, error_message(error))
 
-    def _ran(self, call: _Call | None, token: contextvars.Token, error: BaseException | None) -> None:
+    def _ran(
+        self, call: _Call | None, token: contextvars.Token, error: BaseException | None, result: Any = None
+    ) -> None:
         request_id = _seen_request_id.get()
         _seen_request_id.reset(token)
         if call is not None:
+            call.answer = result
             error_type = _error_type(error) if error is not None else None
             message = error_message(error) if error is not None else None
             _safe(call.completed, request_id, error_type, cancelled(error), message)
@@ -637,7 +634,7 @@ class _AsyncClient(_Client):
         except BaseException as e:
             self._ran(call, token, e)
             raise
-        self._ran(call, token, None)
+        self._ran(call, token, None, result)
         return result
 
     async def result(self, application: str, request_id: str) -> Any:
@@ -737,12 +734,12 @@ class _HttpWatcher:
         if kind == "submit":
             return True  # the request id is in it; a failed one says why
         if kind == "run":
-            return not ex.ok or _asks_envelope(ex)
+            return not ex.ok or _asks_envelope(ex) or _client.keeps_content()
         call = _http_calls.peek(request_id)
         if kind == "status":
             return call is not None and ex.ok
         if kind == "result":
-            return call is not None and (not ex.ok or call.envelope)
+            return call is not None and (not ex.ok or call.envelope or _client.keeps_content())
         return False
 
     def seen(self, ex: _http.Exchange) -> None:
@@ -766,7 +763,8 @@ class _HttpWatcher:
             call.completed(None, _http.error_type(ex), cancelled(ex.error), _http.error_message(ex))
 
     def _start(self, ex: _http.Exchange, model: str) -> _Call | None:
-        arguments = ex.request_json() if self.settings else None  # read only for the settings copied from it
+        # Read only for the settings copied from it, and the content when the app keeps it.
+        arguments = ex.request_json() if self.settings or _client.keeps_content() else None
         return _http_calls.start(model, arguments, settings=self.settings, started=(ex.started_at, ex.clock))
 
     def _submitted(self, ex: _http.Exchange, model: str) -> None:
@@ -792,6 +790,7 @@ class _HttpWatcher:
         _billable_units(ex, call)
         request_id = ex.headers.get(REQUEST_ID_HEADER)
         error_type = None if ex.ok else _http_error_type(ex) or f"http_{ex.status}"
+        call.answer = ex.body
         call.completed(request_id, error_type, message=_http.error_message(ex))
         if ex.ok and _asks_envelope(ex):
             _safe(_record_steps, ex.body, request_id)
@@ -805,6 +804,7 @@ class _HttpWatcher:
                 return  # doesn't say the request failed: it may still be running
             error_type = f"http_{ex.status}"
         _billable_units(ex, call)
+        call.answer = ex.body
         _http_calls.finish(call, error_type, ex.body if ex.ok and call.envelope else None, _http.error_message(ex))
 
 

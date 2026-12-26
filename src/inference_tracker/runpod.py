@@ -174,7 +174,7 @@ def webhook(body: Any, *, model: str | None = None) -> Record | None:
             return None
         call = _peek(job_id)
         if call is not None:  # sent from this process: its start has the user, task and time
-            call.finish(ENDED[status], _units(body), _message(body, status))
+            call.finish(ENDED[status], _units(body), _message(body, status), body.get("output"))
             return call.last
         _ended_now(job_id)
         error_type = ENDED[status]
@@ -187,6 +187,7 @@ def webhook(body: Any, *, model: str | None = None) -> Record | None:
             error_type=error_type,
             error_message=_message(body, status),
             units=_units(body),
+            output=_client.keep(body.get("output")) if error_type is None else None,
         )
         _client.record(record)
         return record
@@ -201,9 +202,11 @@ def webhook(body: Any, *, model: str | None = None) -> Record | None:
 class _Call:
     """The record of one job while this process follows it."""
 
-    def __init__(self, model: str | None, settings: dict[str, Any], started: tuple[float, float]):
+    def __init__(self, model: str | None, settings: dict[str, Any], started: tuple[float, float], input: Any = None):
         started_at, self._clock = started
-        self.record = Record.new(PROVIDER, model, phase="start", started_at=started_at, settings=settings)
+        self.record = Record.new(
+            PROVIDER, model, phase="start", started_at=started_at, settings=settings, input=_client.keep(input)
+        )
         self.done = False
         self.last: Record | None = None
 
@@ -215,7 +218,9 @@ class _Call:
             while len(_open) > MAX_OPEN:
                 _open.popitem(last=False)
 
-    def finish(self, error_type: str | None, units: dict[str, float], message: str | None = None) -> None:
+    def finish(
+        self, error_type: str | None, units: dict[str, float], message: str | None = None, answer: Any = None
+    ) -> None:
         if self.done:
             return
         self.done = True
@@ -231,14 +236,8 @@ class _Call:
             error_message=message if error_type and error_type != "cancelled" else None,
             duration_s=self._elapsed(),
             units=units,
-            user_id=start.user_id,
-            run_id=start.run_id,
-            feature=start.feature,
-            properties=dict(start.properties),
-            project=start.project,
-            parent_provider=start.parent_provider,
-            parent_request_id=start.parent_request_id,
-            call_name=start.call_name,
+            output=_client.keep(answer) if error_type is None else None,
+            **start.who(),
         )
         _client.record(self.last)
 
@@ -249,6 +248,7 @@ class _Call:
         units: dict[str, float] | None = None,
         stopped: bool = False,
         message: str | None = None,
+        answer: Any = None,
     ) -> None:
         """The whole call seen in one answer (or none): one "call" record."""
         if self.done:
@@ -262,6 +262,7 @@ class _Call:
         )
         r.error_message = message if error_type and not stopped and error_type != "cancelled" else None
         r.duration_s, r.units = self._elapsed(), dict(units or {})
+        r.output = _client.keep(answer) if error_type is None else None
         _client.record(r)
         self.last = r
 
@@ -291,7 +292,9 @@ class _HttpWatcher:
         elif op in ("status", "status-sync", "stream") and ex.ok and isinstance(ex.body, Mapping):
             status = ex.body.get("status")
             if status in ENDED:
-                _ended_seen(endpoint, job_id, ENDED[status], _units(ex.body), _message(ex.body, status))
+                _ended_seen(
+                    endpoint, job_id, ENDED[status], _units(ex.body), _message(ex.body, status), ex.body.get("output")
+                )
         elif op == "cancel" and ex.ok:
             _ended_seen(endpoint, job_id, "cancelled", {}, None)
 
@@ -312,7 +315,9 @@ class _HttpWatcher:
             return
         status = body.get("status")
         if status in ENDED:  # runsync with the result, or a job that ended at once
-            call.completed(job_id, ENDED[status], _units(body), message=_message(body, status))
+            call.completed(
+                job_id, ENDED[status], _units(body), message=_message(body, status), answer=body.get("output")
+            )
         elif job_id is None:
             call.completed(None, "no_job_id")
         else:
@@ -328,7 +333,8 @@ def _start(ex: _http.Exchange, endpoint: str | None) -> _Call | None:
         settings = {}
         if isinstance(policy, Mapping):
             settings = {k: policy[k] for k in POLICY if isinstance(policy.get(k), (int, float, bool, str))}
-        return _Call(endpoint, settings, (ex.started_at, ex.clock))
+        asked = body.get("input") if isinstance(body, Mapping) else None
+        return _Call(endpoint, settings, (ex.started_at, ex.clock), asked)
     except Exception:
         logger.exception("inference_tracker: could not start tracking a RunPod call")
         return None
@@ -347,7 +353,12 @@ def _route(ex: _http.Exchange) -> tuple[str | None, str | None, str | None]:
 
 
 def _ended_seen(
-    endpoint: str | None, job_id: Any, error_type: str | None, units: dict[str, float], message: str | None
+    endpoint: str | None,
+    job_id: Any,
+    error_type: str | None,
+    units: dict[str, float],
+    message: str | None,
+    answer: Any = None,
 ) -> None:
     """A job seen ended: the finish of the call this process follows, or, for a job sent elsewhere (another
     process, server or worker), a finish of its own that the server joins to the start by the job id. Once."""
@@ -355,7 +366,7 @@ def _ended_seen(
         return
     call = _peek(job_id)
     if call is not None:
-        call.finish(error_type, units, message)
+        call.finish(error_type, units, message, answer)
         return
     _ended_now(job_id)
     ran = units.get("delay_seconds", 0) + units.get("execution_seconds", 0)
@@ -372,6 +383,7 @@ def _ended_seen(
             # recorded, is earlier and wins.
             started_at=round(time.time() - ran, 3) if ran else None,
             units=units,
+            output=_client.keep(answer) if error_type is None else None,
         )
     )
 

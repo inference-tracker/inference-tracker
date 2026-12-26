@@ -1,9 +1,9 @@
 """One record per inference call: who it was for, what was called, and what it used.
 
-Doesn't take the call's whole input or output (prompts, images, URLs), only what says who, what and how
-much; a failed call's error message is kept as the provider wrote it, and may quote what was sent. Cost is
-not here either: it comes from
-the provider's bill, matched by request_id or split by the usage in `units`.
+Doesn't take the call's whole input or output (prompts, images, URLs) unless the app asks for it with
+init(content=True): only what says who, what and how much. A failed call's error message is kept as the
+provider wrote it, and may quote what was sent. Cost is not here either: it comes from the provider's bill,
+matched by request_id or split by the usage in `units`.
 
 A failed call carries its error twice: error_type, a code ("FalClientHTTPError", "http_400"), and
 error_message, the error's text cut to 2,000 characters, so the product can show why it failed. The
@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from . import _code
-from ._context import clean_properties
+from ._context import WHO, clean_properties
 from ._context import current as _current_context
 
 Phase = Literal["call", "start", "finish"]
@@ -87,26 +87,28 @@ class Record:
     code: list[str] | None = None
     # Which project's key sends it (a name from init(projects=...), None for the main one). Never on the wire.
     project: str | None = None
+    # Who pays, when that isn't the user, and the longer job or conversation the run is part of.
+    customer_id: str | None = None
+    group_id: str | None = None
+    # What was sent and what came back, only when the app asked for it with init(content=True): see _content.
+    input: Any = None
+    output: Any = None
     id: str = field(default_factory=lambda: uuid.uuid4().hex)  # lets the server drop duplicates
     recorded_at: float = field(default_factory=time.time)
 
     @classmethod
     def new(cls, provider: str, model: str, **fields) -> Record:
-        ctx = _current_context()
         old = fields.pop("task_id", None)
         if old is not None:
             fields.setdefault("run_id", old)
-        fields.setdefault("user_id", ctx.user_id)
-        fields.setdefault("run_id", ctx.run_id)
-        fields.setdefault("feature", ctx.feature)
-        fields.setdefault("properties", dict(ctx.properties))
-        fields.setdefault("parent_provider", ctx.parent_provider)
-        fields.setdefault("parent_request_id", ctx.parent_request_id)
-        fields.setdefault("call_name", ctx.call_name)
-        fields.setdefault("project", ctx.project)
+        fields = {**_current_context(finish=fields.get("phase") == "finish").who(), **fields}
         if "code" not in fields and fields.get("phase", "call") != "finish":
             fields["code"] = _code.functions() or None
         return cls(provider=provider, model=model, **fields)
+
+    def who(self) -> dict[str, Any]:
+        """Who the call was for and where it was made: a call's "finish" copies its "start"'s."""
+        return {name: getattr(self, name) for name in WHO} | {"properties": dict(self.properties)}
 
     @property
     def task_id(self) -> str | None:
@@ -135,13 +137,17 @@ class Record:
             "call_id": self.call_id,
             "attempt": self.attempt,
             "user_id": self.user_id,
+            "customer_id": self.customer_id,
             "task_id": self.run_id,  # the name every server reads, older ones included
+            "group_id": self.group_id,
             "feature": self.feature,
             "properties": clean_properties(self.properties),
             "parent_provider": self.parent_provider,
             "parent_request_id": self.parent_request_id,
             "call_name": self.call_name,
             "code.functions": [str(f)[:300] for f in self.code[: _code.DEPTH]] if self.code else None,
+            "input": self.input,
+            "output": self.output,
         }
         return {k: v for k, v in wire.items() if v is not None and v != {}}
 

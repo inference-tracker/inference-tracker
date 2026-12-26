@@ -4,12 +4,24 @@ from __future__ import annotations
 
 import gzip
 import json
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Literal
 
 Outcome = Literal["sent", "retry", "rejected"]
+
+# Set in a forked child. On a Mac, asking the system for its proxies there can crash the whole process (a known limit
+# of Apple's frameworks after a fork), so only the environment's proxies are read.
+forked = False
+
+
+def _open(request: urllib.request.Request, timeout: float):
+    if forked and sys.platform == "darwin":
+        proxies = urllib.request.ProxyHandler(urllib.request.getproxies_environment())
+        return urllib.request.build_opener(proxies).open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 @dataclass
@@ -32,7 +44,7 @@ def post(url: str, key: str, body: dict, timeout: float) -> Result:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _open(request, timeout) as response:
             return Result("sent", response.status)
     except urllib.error.HTTPError as e:
         # 429 and 5xx: the server is busy or broken, the same batch may go through later.

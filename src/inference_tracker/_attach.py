@@ -4,10 +4,12 @@ it's made: nothing to wrap, and a call added later is recorded without anyone re
 - openai (OpenAI, AsyncOpenAI and the Azure ones) and google-genai (genai.Client): the client's attributes that
   lead to inference calls (client.chat, client.models...) are looked up through the same wrappers track() uses.
   Clients made by LiteLLM are left alone: LiteLLM's own callback records those calls.
-- Plain HTTP (httpx.Client, httpx.AsyncClient, requests.Session, aiohttp.ClientSession): each session is watched on
-  its first request for the providers tracked over HTTP: fal (fal_client's own session included), eachlabs,
-  Pruna, Modal web endpoints, RunPod serverless endpoints (the runpod package's sessions included), and OpenAI's
-  API called without the openai package. Other hosts pass through unseen.
+- anthropic (Anthropic and its Bedrock, Vertex, Foundry, AWS and Google Cloud clients): the one method every request
+  goes through.
+- Plain HTTP (httpx.Client, httpx.AsyncClient, httpx2's, requests.Session, aiohttp.ClientSession): each session is
+  watched on its first request for the providers tracked over HTTP: fal (fal_client's own session included), eachlabs,
+  Pruna, Modal web endpoints, RunPod serverless endpoints (the runpod package's sessions included), and OpenAI's and
+  Anthropic's APIs called without their packages. Other hosts pass through unseen.
 - LiteLLM: its callback is added (litellm.track()).
 
 A package imported after init() is attached to when it's imported. Only the class is changed, in memory: the app's
@@ -54,6 +56,12 @@ def _openai() -> None:
         _lookups(cls, names, lambda client: tracked.track(client))
 
 
+def _anthropic() -> None:
+    from . import anthropic as tracked
+
+    tracked.attach()
+
+
 def _google() -> None:
     from google import genai
 
@@ -69,6 +77,13 @@ def _httpx() -> None:
 
     _sessions(httpx_client.Client, "send", is_async=False)
     _sessions(httpx_client.AsyncClient, "send", is_async=True)
+
+
+def _httpx2() -> None:
+    from httpx2 import _client as httpx2_client
+
+    _sessions(httpx2_client.Client, "send", is_async=False)
+    _sessions(httpx2_client.AsyncClient, "send", is_async=True)
 
 
 def _requests() -> None:
@@ -98,8 +113,10 @@ def _litellm() -> None:
 # Module that triggers it → what to attach.
 TARGETS: dict[str, Callable[[], None]] = {
     "openai": _openai,
+    "anthropic": _anthropic,
     "google.genai": _google,
     "httpx": _httpx,
+    "httpx2": _httpx2,
     "requests": _requests,
     "aiohttp": _aiohttp,
     "litellm": _litellm,
@@ -114,6 +131,10 @@ def attach() -> None:
         if module in sys.modules:
             _run(module)
     _install_import_hook()
+
+
+def on() -> bool:
+    return _on
 
 
 def off() -> None:
@@ -211,7 +232,7 @@ def _skip_litellm_made(cls: type) -> None:
 
 def watchers() -> list[_http.Watcher]:
     """The watchers every session gets, one per provider tracked over HTTP."""
-    from . import eachlabs, fal, modal, openai, pruna, runpod
+    from . import anthropic, eachlabs, fal, modal, openai, pruna, runpod
 
     with _lock:
         global _watchers
@@ -222,6 +243,7 @@ def watchers() -> list[_http.Watcher]:
                 pruna._HttpWatcher(pruna.SETTINGS),
                 modal._HttpWatcher(()),
                 openai._HttpWatcher(),
+                anthropic._HttpWatcher(),
                 runpod._HttpWatcher(),
             ]
         return _watchers
