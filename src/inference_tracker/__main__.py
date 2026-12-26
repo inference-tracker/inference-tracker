@@ -33,7 +33,9 @@ def main(argv: list[str]) -> int:
     command = argv[1:]
     env = environment(dict(os.environ))
     # "python" is this Python, so the command finds this package wherever its own path would lead.
+    # The rest is found as a shell would, then next to this Python (".venv/bin/python -m ... run uvicorn").
     program = sys.executable if command[0] in ("python", "python3") else shutil.which(command[0])
+    program = program or shutil.which(command[0], path=os.path.dirname(sys.executable))
     if program is None:
         print(f"{command[0]}: command not found", file=sys.stderr)
         return 127

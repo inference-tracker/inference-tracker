@@ -41,6 +41,17 @@ def test_files_become_notes_of_their_size():
     assert keep({"embedding": [0.1] * 1536}) == {"embedding": "[1536 numbers left out]"}
 
 
+def test_words_near_a_file_and_words_without_spaces_stay():
+    short = "AAAA" * 30
+    assert keep(f"Look: data:image/png;base64,{short} what is this?") == (
+        "Look: [file left out: image/png, 90 bytes] what is this?"
+    )
+    wrapped = "\n".join([short[:76]] * 3)
+    assert keep(f"data:image/png;base64,{wrapped}\nDescribe it").endswith(" bytes]\nDescribe it")
+    words = "\n".join(["apple", "banana", "cherry"] * 60)
+    assert keep(words) == words
+
+
 def test_headers_and_keys_are_left_out():
     secret = "sk-proj-" + "a1B2" * 10
     kept = keep(

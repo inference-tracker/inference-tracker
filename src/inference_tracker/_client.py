@@ -331,7 +331,9 @@ class Client:
     def _take(self) -> list[dict[str, Any]]:
         with self._lock:
             # A long queue (the results of a big batch job, a server that was down) goes in bigger requests.
+            # Never past the 1,000 records the server takes at once.
             most = self.batch_size if len(self._queue) < 10 * self.batch_size else 5 * self.batch_size
+            most = min(most, max(self.batch_size, 1000))
             batch: list[dict[str, Any]] = []
             size = 0
             while self._queue and len(batch) < most:

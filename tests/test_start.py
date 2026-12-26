@@ -137,6 +137,10 @@ def test_usage_and_an_unknown_command():
     assert unknown.returncode == 127 and "command not found" in unknown.stderr
 
 
+def test_a_command_next_to_this_python_is_found_without_its_folder_on_the_path():
+    assert run("pytest", "--version", env={"PATH": "/nowhere"}).returncode == 0
+
+
 def test_the_start_folder_is_on_the_path_once():
     twice = environment(environment({"PYTHONPATH": "/app"}))
     assert twice["PYTHONPATH"].split(os.pathsep) == [START, "/app"]

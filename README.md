@@ -139,8 +139,8 @@ async def signed_in(token: str = Depends(oauth2)):
 ```
 
 or pass `user=`, a function that finds it: given the request in ASGI apps, nothing in Flask. `customer_id` is the
-company or account the user belongs to; `context(customer_id=..., group_id=...)` takes it too, with `group_id` for a
-team inside it.
+company or account the user belongs to; `context(customer_id=..., group_id=...)` takes it too, with `group_id` for the
+longer job or conversation the run is part of.
 
 A route names its feature. Without one its calls have none: a name is never made up from the address.
 
@@ -155,14 +155,15 @@ What `context()` sets inside a request wins over the request's. Streamed answers
 ## What a run made
 
 ```python
-inference_tracker.output("photo_2", type="image", url=photo.url)
+inference_tracker.output("photo_2", type="image", url=photo.url, delivered=True)
 inference_tracker.output("answer", text=answer)
 inference_tracker.output("photo_3", type="image", url=photo.url, delivered=False)  # made, but never shown
 ```
 
 The first argument is your own id for the result, one that never changes. The run is the current one, or `run_id`.
 `type` is `text`, `image`, `video`, `audio` or `file`. A file is its address (`https://`, up to 4,000 characters),
-never its bytes; a text keeps up to 64 KB. `created_at` is in seconds since 1970.
+never its bytes; a text is sent up to 64 KB. `delivered` says whether it reached the user: leave it out if the app can't
+tell. Sending again for the same id updates it: what's left out stays. `created_at` is in seconds since 1970.
 
 ## What was sent and what came back
 

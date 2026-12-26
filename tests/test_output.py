@@ -32,7 +32,7 @@ def test_an_output_of_the_current_run(posts):
     first, second = (body for _, _, body in posts.sent)
     assert first.pop("created_at") > 1e9
     assert first == {
-        "run_id": "r1", "output": "photo_2", "type": "image", "url": "https://cdn.acme.test/2.png?sig=1", "delivered": True,
+        "run_id": "r1", "output": "photo_2", "type": "image", "url": "https://cdn.acme.test/2.png?sig=1",
     }  # fmt: skip
     assert second == {
         "run_id": "r1", "output": "answer", "type": "text", "text": "Done", "delivered": False, "created_at": 1796119200,
@@ -54,6 +54,32 @@ def test_a_files_bytes_are_never_sent_and_an_unknown_type_is_a_file(posts):
     inference_tracker.flush()
     first, second = (body for _, _, body in posts.sent)
     assert "url" not in first and second["type"] == "file"
+
+
+def test_only_what_is_known_is_said(posts, caplog):
+    """The server keeps what's left out, and refuses a file that is also a text."""
+    with context(run_id="r1"):
+        output("a", delivered=True)
+        output(delivered=False)
+        output("b", url="https://cdn.acme.test/b")
+        output("c", type="image", url="https://cdn.acme.test/c", text="A cat")
+        output("d", url="")
+        output("e", text="", created_at=float("nan"))
+        output("f", type="image", text="A cat")
+        output("nothing")
+    inference_tracker.flush()
+    said = [{k: v for k, v in body.items() if k not in ("run_id", "created_at")} for _, _, body in posts.sent]
+    assert said == [
+        {"output": "a", "delivered": True},
+        {"delivered": False},
+        {"output": "b", "type": "file", "url": "https://cdn.acme.test/b"},
+        {"output": "c", "type": "image", "url": "https://cdn.acme.test/c"},
+        {"output": "d", "url": ""},
+        {"output": "e", "type": "text", "text": ""},
+        {"output": "f", "type": "image"},
+    ]
+    assert all(body["created_at"] > 1e9 for _, _, body in posts.sent)
+    assert "not both" in caplog.text and "needs a url" in caplog.text
 
 
 def test_a_busy_server_gets_it_later_and_a_refusal_is_dropped(posts):

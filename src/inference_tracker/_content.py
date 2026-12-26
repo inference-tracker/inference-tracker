@@ -30,7 +30,10 @@ _MAX_DEPTH = 24
 _MAX_ITEMS = 2000  # of one list or object
 _MAX_NUMBERS = 64  # a longer list of numbers is an embedding or audio samples: only its length is kept
 
-_DATA_URL = re.compile(r"data:([\w.+-]+/[\w.+-]+)?(?:;[\w=.+-]+)*;base64,([A-Za-z0-9+/_=\s-]*)")
+# Its letters, over several lines when it was wrapped; the words after it stay.
+_DATA_URL = re.compile(
+    r"data:([\w.+-]+/[\w.+-]+)?(?:;[\w=.+-]+)*;base64,([A-Za-z0-9+/_=-]*(?:\r?\n[A-Za-z0-9+/_=-]{40,})*)"
+)
 _BASE64 = re.compile(r"^[A-Za-z0-9+/_\s-]+={0,2}\s*$")
 _BASE64_FROM = 512  # characters without a space that are still text (a long address, an id) stay
 # A field with a key or password in it, whatever its case and separators. Not "max_tokens" or "tokens".
@@ -159,7 +162,9 @@ def _fields(value: Any) -> Mapping[str, Any] | None:
 
 
 def _text(value: str) -> str:
-    if len(value) >= _BASE64_FROM and " " not in value[:_BASE64_FROM] and _BASE64.match(value):
+    # Wrapped base64 has long lines: a list of short words, one a line, is a text.
+    start = value[:_BASE64_FROM]
+    if len(value) >= _BASE64_FROM and " " not in start and "\n" not in start[:40] and _BASE64.match(value):
         return note(None, len(value) * 3 // 4)
     if "base64," in value:
         value = _DATA_URL.sub(lambda m: note(m[1], len(m[2]) * 3 // 4), value)

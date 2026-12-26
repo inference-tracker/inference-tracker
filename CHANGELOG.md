@@ -9,7 +9,8 @@
 - `inference_tracker.asgi.Middleware` (FastAPI, Starlette), `inference_tracker.django.middleware` and
   `inference_tracker.flask.track(app)` give every request a run of its own and its signed-in user; `set_user()` says
   who it is where sign-in is checked.
-- `@context(...)` works above an async function too, and `context()` takes `customer_id` and `group_id` for the company or team a user belongs to.
+- `@context(...)` works above an async function too. `context()` takes `customer_id`, the company a user belongs to, and
+  `group_id`, the longer job or conversation a run is part of.
 - `output()` records what a run made, and whether it reached the user.
 - `init(content=True)` or `INFERENCE_TRACKER_CONTENT=1` keeps what was sent and what came back, up to 64 KB each,
   without files, headers or keys. Off by default.

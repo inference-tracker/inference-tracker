@@ -53,6 +53,13 @@ def test_sends_in_batches_with_who_sent_them():
     assert c.pending() == 0
 
 
+def test_a_long_queue_goes_in_bigger_requests_never_past_what_the_server_takes():
+    client = Client("https://x.acme.test/api/ingest", "k", "app", background=False, batch_size=400)
+    for _ in range(4000):
+        client.record(Record(provider="fal", model="m"))
+    assert len(client._take()) == 1000
+
+
 def test_shutdown_retries_a_busy_server_until_it_answers():
     server = FakeServer(Result("retry", 503), Result("retry"))
     c = client(server)
