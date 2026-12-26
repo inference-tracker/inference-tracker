@@ -7,15 +7,21 @@ import re
 import inference_tracker
 
 SKILL = pathlib.Path(__file__).parent.parent / "skills" / "track-ai-calls"
-PROVIDERS = ("eachlabs", "fal", "google", "litellm", "modal", "openai", "pruna", "runpod")
+PROVIDERS = ("anthropic", "eachlabs", "fal", "google", "litellm", "modal", "openai", "pruna", "runpod")
+FRAMEWORKS = ("asgi", "django", "flask")  # who a request is for: named in adding-tracking.md
 
 
 def test_every_provider_module_is_in_the_list():
     text = (SKILL / "references" / "providers.md").read_text().lower()
-    modules = {n for n in inference_tracker.__all__ if n.islower() and hasattr(getattr(inference_tracker, n), "__file__")}
-    assert modules == set(PROVIDERS), "a provider module was added or removed: update PROVIDERS and providers.md"
+    modules = {
+        n for n in inference_tracker.__all__ if n.islower() and hasattr(getattr(inference_tracker, n), "__file__")
+    }
+    assert modules == {*PROVIDERS, *FRAMEWORKS}, "a module was added or removed: update this list and the skill"
     for name in PROVIDERS:
         assert f"inference_tracker.{name}" in text or name in text, name
+    adding = (SKILL / "references" / "adding-tracking.md").read_text()
+    for name in FRAMEWORKS:
+        assert f"inference_tracker.{name}" in adding, name
 
 
 def test_the_skill_installs_this_release():

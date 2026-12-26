@@ -64,7 +64,7 @@ For each row: what it does (a short name, lowercase with dashes, kept when the c
 and that line's text copied exactly, provider and models, the kind of work (text, image, video, audio,
 embedding), the language and package, what starts it (a request, a job, a webhook, a schedule), **how the
 result comes back** (direct, stream, queue + webhook, polled until done, written to the database by a
-worker, or inside another call), **who it's for** (where the code knows the user and task at that point,
+worker, or inside another call), **who it's for** (where the code knows the user and the run at that point,
 or what called it), how many billed calls one user action can make (retries, fallbacks, agent turns), the
 account or key, whether it's live, and whether it's tracked. The fields: [calls-list.md](calls-list.md).
 
@@ -75,10 +75,10 @@ All of these, in the repo's own code and the library version it allows:
 - the library covers this exact method and route (the providers list, and the library's module docs or
   source for anything unclear);
 - `init()` runs in the process that makes the call, before the client is used, with its key reaching it;
-- the user and task are set around the call, or around the call that made it.
+- the user and the run are set around the call, or around the call that made it.
 
 **Recorded wrong counts as not tracked:** a webhook that records the result before checking whether the
-task already finished (a resent webhook records it twice), code that stops waiting on a provider without
+job already finished (a resent webhook records it twice), code that stops waiting on a provider without
 cancelling it (the provider keeps billing, the record never finishes), sending records in a way that
 slows the app's own work.
 

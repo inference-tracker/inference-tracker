@@ -17,7 +17,7 @@ Each provider has:
   wrap the client), the pieces added by hand, or **not yet** (see "A call nothing covers").
 - **`provider`:** the name used in `calls.json` and in records.
 
-Library pieces are those of `inference-tracker` 0.15 (Python) and `inference-tracker-node` 0.2 (Node). Check
+Library pieces are those of `inference-tracker` 0.16 (Python) and `inference-tracker-node` 0.3 (Node). Check
 the README of the version you install. The Node library watches HTTP requests, so it records a provider
 whichever package sends them (its SDK, the Vercel AI SDK, plain `fetch`).
 
@@ -50,7 +50,10 @@ whichever package sends them (its SDK, the Vercel AI SDK, plain `fetch`).
 - **Library (Node):** `init()`: messages, streamed or not, on Anthropic's API, Bedrock, Vertex and Azure
   Foundry (`@anthropic-ai/sdk`, `@anthropic-ai/bedrock-sdk`, `@anthropic-ai/vertex-sdk`,
   `@anthropic-ai/foundry-sdk`, or `fetch`). Cache reads and writes are kept apart.
-- **Library (Python):** through LiteLLM only. The `anthropic` package called directly: not yet.
+  Message batches are recorded when the app reads their results.
+- **Library (Python):** `init()`: every client of the `anthropic` package (`Anthropic`, `AnthropicBedrock`,
+  `AnthropicBedrockMantle`, `AnthropicVertex`, `AnthropicFoundry`, `AnthropicAWS`, `AnthropicGoogleCloud`, and their
+  async ones): messages, streamed or not, tools, and message batches when the app reads their results.
 - **`provider`:** `anthropic` (or `aws.bedrock`, `gcp.vertex_ai` when called through those, `azure.ai.openai`
   on Foundry).
 

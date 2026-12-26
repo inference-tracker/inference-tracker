@@ -1,13 +1,14 @@
 {
   "name": "inference-tracker",
-  "version": "0.1.8",
+  "version": "0.2.0",
   "description": "Set up AI-call tracking in your repos with your own coding agent",
   "type": "module",
   "bin": { "inference-tracker": "bin/inference-tracker.mjs" },
   "files": ["bin", "skills", "site.json"],
   "engines": { "node": ">=22.20.0" },
   "scripts": {
-    "prepack": "node scripts/bundle.mjs"
+    "prepack": "node scripts/bundle.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "skills": "^1.10.0"

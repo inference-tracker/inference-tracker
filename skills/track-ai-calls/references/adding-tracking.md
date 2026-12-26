@@ -1,6 +1,6 @@
 # Adding the tracking
 
-Contents: the dependency · the start-up line · who each call is for · what the library records on its own ·
+Contents: the dependency · the start-up line · who each run is for · the feature · what the library records on its own ·
 updating an older setup · the note for the next person · things that went wrong before
 
 ## The dependency
@@ -8,13 +8,13 @@ updating an older setup · the note for the next person · things that went wron
 Add the library to every dependency list a deployed process installs from: the repo's main one, and each
 app's own list (a fal app often installs from its own; in a monorepo, each deployed package's `package.json`).
 
-- Python: `inference-tracker>=0.15,<1`.
-- Node: `"inference-tracker-node": "^0.2.0"`, with the repo's own package manager (`npm`, `pnpm`, `yarn`, as
+- Python: `inference-tracker>=0.16,<1`.
+- Node: `"inference-tracker-node": "^0.3.0"`, with the repo's own package manager (`npm`, `pnpm`, `yarn`, as
   its lock file shows).
 
 Don't regenerate a lock file the team doesn't regenerate; add the one line the way the file already lists
 packages. A repo that pins every package exactly gets the latest version pinned the same way
-(`inference-tracker==0.15.0`, `"inference-tracker-node": "0.2.0"`); update its lock file only the way the team
+(`inference-tracker==0.16.0`, `"inference-tracker-node": "0.3.0"`); update its lock file only the way the team
 does (the same tool and command).
 
 ## The start-up line
@@ -38,6 +38,11 @@ inferenceTracker.init('https://<key>@<host>', { environment: 'prod', repo: '<own
   file and import it first in the entry file (or start Node with `--import`). In Next.js, `init()` goes in
   `instrumentation.ts`'s `register()`, for the Node.js runtime. A client made earlier is still recorded, but on
   Node 22 without its usage.
+- **Without a line in the code**, for an app whose start command is easier to change than its code: Python
+  `python -m inference_tracker run <command>`, Node `node --import inference-tracker-node/start server.js` (or
+  `NODE_OPTIONS="--import inference-tracker-node/start"`). Both read `INFERENCE_TRACKER_DSN`,
+  `INFERENCE_TRACKER_ENVIRONMENT` and `INFERENCE_TRACKER_REPO`, and do nothing without the first. Prefer the line in
+  the code: it's seen in review and works however the app is started.
 - The Node library needs Node 20 or newer. Check the Node version each deployed process runs on (`engines`,
   the runtime in the deploy file) and the one CI tests on: an older one is a question, not a silent upgrade.
 - An SDK too old for the library to attach to: `init()` logs a warning saying so, and that client's calls
@@ -63,46 +68,90 @@ inferenceTracker.init('https://<key>@<host>', { environment: 'prod', repo: '<own
 - If the repo has a rule about what loads at start-up (cold starts, lazy imports), add a line to it saying
   why `init()` runs at start-up: clients made before it aren't tracked.
 
-## Who each call is for
+## Who each run is for
 
-Find where the app knows the user and the task: usually where a request is handled or a task is created.
+Find where the app knows the user and the piece of work: usually where a request is handled or a job is created.
 Wrap that work, so every call inside gets them:
 
 ```python
-with inference_tracker.context(user_id=user_id, task_id=task_id):
+with inference_tracker.context(user_id=user.id, run_id=job.id, feature="photo-to-video"):
     ...
 ```
 
 ```ts
-await inferenceTracker.context({ userId, taskId }, () => work());
+await inferenceTracker.context({ userId: user.id, runId: job.id, feature: 'photo-to-video' }, () => work());
 ```
+
+- `run_id` (`runId`) is the id your app already has for that piece of work. Without one of its own (a chat answer,
+  a request that makes no job), leave it to the middleware below, or make one id per use, never one per user.
+  `task_id` (`taskId`) is its old name and still works: leave it in code that has it, or rename it when you
+  rewrite the line anyway.
+- `customer_id` (`customerId`) is the company or account the user belongs to, when the app has one.
+- **A web app that makes its AI calls inside its requests** can get the user and a run per request from one line,
+  added where the app adds its other middleware:
+
+  | Framework | Line |
+  |---|---|
+  | FastAPI, Starlette | `app.add_middleware(inference_tracker.asgi.Middleware)` |
+  | Django | `"inference_tracker.django.middleware"` in `MIDDLEWARE`, after `AuthenticationMiddleware` |
+  | Flask | `inference_tracker.flask.track(app)` |
+  | Express | `app.use(inferenceTracker.express())` |
+  | Hono | `app.use(inferenceTracker.hono())` |
+  | Next.js route handler | `export const POST = inferenceTracker.route(handler)` |
+
+  They read the user the framework signed in. When the app signs people in its own way, add
+  `inference_tracker.set_user(user.id)` (Node: `setUser(user.id)`) where sign-in is checked. A job the request
+  hands to a worker still needs its own `context` there, with the job's user and id.
 
 - The app's own stable user id (the one its analytics and payments use). Never an email. When the app keeps
   several (a sign-in uid, a database id, a chat member id), use the one its own user records are keyed by,
   the same one everywhere; look it up from the others where needed.
 - When many handlers wrap their whole body the same way, write it once: a small decorator in the app's
-  tracker file that gets `(user_id, task_id)` from the arguments. If finding them fails, log it and run the
+  tracker file that gets `(user_id, run_id)` from the arguments. If finding them fails, log it and run the
   function anyway: tracking never changes what the app does.
-- Work done for something other than the task at hand gets its own inner context with that thing's task.
+- Work done for something other than the run at hand gets its own inner context with that thing's run id.
   What the inner context leaves out (the user) comes from the outer one.
-- A call made before the task exists (moderating the prompt that creates it) gets the user only.
+- A call made before the run's id exists (moderating the prompt that creates the job) gets the user and the feature only.
 - Don't name calls in code. Each record carries the functions that made it, and the product names calls
   from those. Add `call_name` only where two places would otherwise look the same.
 - Calls made on another thread or a background loop must still see the context: check one. A plain
-  `ThreadPoolExecutor` drops it: open a `context` inside each worker, with the same task and user. In Node the
+  `ThreadPoolExecutor` drops it: open a `context` inside each worker, with the same user and run. In Node the
   context follows every `await` and callback started inside the block; work picked up later by a loop or a
   queue that started outside it (a poller, a job queue's worker) opens its own `context` with the job's user
-  and task. Wrap the call that starts the work, not an async generator or stream built around it: a stream
+  and run id. Wrap the call that starts the work, not an async generator or stream built around it: a stream
   read later is read outside the block.
 - Some calls belong to another project (support tickets beside the product, say): name it in `init` and in
   that work's context (`projects={"support": ...}` and `context(project="support")`; Node: `projects: {...}`
-  and `{ project: 'support' }`); Python needs 0.12 for this. Ask which calls, when the code doesn't say.
+  and `{ project: 'support' }`). Ask which calls, when the code doesn't say.
 
 **Where the code doesn't know the user, link the call to its parent instead.** The product finds the user
 by walking up: a webhook with a provider's result, a model the team hosts that is called by their own
 backend, a workflow's steps. The providers list says how for each provider. A result the app ignores (the
-task was already cancelled) is still recorded: the provider still billed it. Skip only one already
+job was already cancelled) is still recorded: the provider still billed it. Skip only one already
 recorded.
+
+## The feature
+
+A feature is what the user came to do: "Make a video from a photo", "Ask about a recording". Say it where the run
+starts, in the same `context`; in a web framework's middleware, on the route: `@inference_tracker.context(feature=...)`
+under the route's own decorator (Python), `inferenceTracker.express({ feature })`, `hono({ feature })` or
+`route(handler, { feature })` (Node).
+
+- **`feature`** is a fixed name: lowercase words with dashes. Don't change it later.
+- **`properties`** are details that vary inside a feature: a template, a style, a length. Text, numbers, true or false.
+  People read them as they are, so name them in full, with the unit: `"video-length": "10 seconds"`, not `"seconds": 10`.
+- Name it as a user would, never after a model or a function.
+- A step isn't a feature. A safety check or a prompt rewrite belongs to the run it serves.
+- The same action with another template or style is one feature, with a detail.
+- Most apps have 3 to 10.
+
+Never put what a user wrote or uploaded, a name, or an email in a feature or a property.
+
+Take the names from the words the app shows its users (a button, a menu, a page title), and read the features named
+already, in this repo and in the app's other repos: the same action has the same name everywhere. Work no user started
+(a nightly report) gets no feature unless the team thinks of it as one. List the names in the pull request.
+
+If a use costs the user coins or credits, say how many with a property: `"coins": 10`. A free one is `"coins": 0`.
 
 ## What the library records on its own
 
@@ -123,7 +172,7 @@ library with every call recorded exactly as before. Recognise it by what sends t
 
 The move:
 
-1. Pin `inference-tracker>=0.15,<1` where the old version or the copy was.
+1. Pin `inference-tracker>=0.16,<1` where the old version or the copy was.
 2. Replace the old start-up with one `init("https://<key>@<host>", environment=..., repo="<owner>/<name>")`
    per process. The string replaces the old address, key and app name.
 3. Remove the wrappers around clients the library now records on its own. Keep the hand-added pieces the
@@ -156,16 +205,17 @@ must do, match the file's style, and update an existing section rather than addi
 AI calls are recorded with inference-tracker (`app/tracker.py`). When you add one:
 - clients are tracked once `init()` has run: make them as usual;
 - where new work starts (a handler, a worker), say who it's for:
-  `with inference_tracker.context(user_id=..., task_id=...):`
+  `with inference_tracker.context(user_id=..., run_id=..., feature="..."):`
+- features so far: `photo-to-video`, `ask-recording`. Use one of these, or add one named as a user would.
 ```
 
-In Node, the same with `await inferenceTracker.context({ userId, taskId }, () => ...)`.
+In Node, the same with `await inferenceTracker.context({ userId, runId, feature }, () => ...)`.
 
 ## Things that went wrong before
 
-- A webhook recorded the result before checking "is this task already finished?", so a resent webhook wrote
+- A webhook recorded the result before checking "is this job already finished?", so a resent webhook wrote
   a second finish. Record after that check, and after the webhook's own work. "Finished" means the app
-  already took a result for it (done, or past the step the result feeds). A task the app marked failed for
+  already took a result for it (done, or past the step the result feeds). A job the app marked failed for
   another reason (its own timeout) still records the result: the provider billed the run.
 - Code that stopped waiting for a provider (a timeout, a cancelled task) left it running and billing, and
   the record never finished. Cancelling the provider's request when the app gives up changes behaviour:
@@ -175,5 +225,5 @@ In Node, the same with `await inferenceTracker.context({ userId, taskId }, () =>
 - A test tool pointed at production apps puts its cost on production.
 - A call that fails the app's own check of the answer (a structured output that doesn't fit) was still
   billed: it's still recorded.
-- Text-only calls (prompt moderation, rewriting) can't be tied to a task afterwards: only recording at the
+- Text-only calls (prompt moderation, rewriting) can't be tied to a run afterwards: only recording at the
   call finds their user.

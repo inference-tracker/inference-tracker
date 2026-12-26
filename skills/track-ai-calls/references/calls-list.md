@@ -32,6 +32,7 @@ Exactly this shape; a field that doesn't apply is `null`:
       "starts_by": "request",
       "result": "direct",
       "who_for": "user",
+      "feature": "make-a-photo",
       "calls_per_use": "1 to 3 agent turns",
       "account": "Vertex project photos-prod",
       "live": "live",
@@ -67,7 +68,8 @@ Exactly this shape; a field that doesn't apply is `null`:
 - `language`: the language of the file. `package`: the package that sends the request (`httpx` for raw HTTP).
 - `starts_by`: what starts it: `request`, `job`, `webhook`, `schedule`, `script` or `another_call`.
 - `result`: `direct`, `stream`, `queue_webhook`, `polled`, `database` or `inside_another_call`.
-- `who_for`: `user`, `task` (a task with no user, like a scheduled job's), `parent` or `nothing`.
+- `who_for`: `user`, `run` (a run with no user, like a scheduled job's), `parent` or `nothing`.
+- `feature`: the feature its run names, or `null` for a call with none.
 - `live`: `live`, `live_if_config`, `called_from_outside`, `maybe_dead` or `dead`. `app_traffic` is `false`
   for scripts, tests, evals and internal tools.
 - `tracked`: `tracked`, `partly`, `not_tracked`, `recorded_wrong`, `recorded_by_hand` (the general call),
@@ -95,7 +97,7 @@ contents, no keys.
   "branch": "main",
   "commit": "4f2c1e9",
   "checked_at": "2026-01-15T10:20:00Z",
-  "library": "inference-tracker>=0.15,<1",
+  "library": "inference-tracker>=0.16,<1",
   "state": "needs_updating",
   "behind": ["no_repo_name"],
   "pull_request": "https://github.com/acme/photos-api/pull/42",

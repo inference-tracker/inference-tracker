@@ -1,6 +1,6 @@
 ---
 name: track-ai-calls
-description: Brings a repo's AI-call tracking up to date with inference-tracker, the Python and Node libraries that record each AI call with the user and task it was for; started in a folder that holds several repos, it does each repo with AI calls, following calls that cross from one repo to another. Reads what each repo already has (the library, the start-up line, who each call is for, open pull requests), does only what's missing, asks only what the code can't answer, and ends with one pull request per repo. Works the same on a repo with no tracking, one tracked by hand or with an older version, and one already fully tracked (then it changes nothing). Use when asked to track a repo's, a folder's or an app's AI calls, add per-user AI cost, set up or upgrade inference-tracker, or check that tracking is complete. Not for reading costs or bills.
+description: Brings a repo's AI-call tracking up to date with inference-tracker, the Python and Node libraries that record each AI call with the user, feature and run it was for; started in a folder that holds several repos, it does each repo with AI calls, following calls that cross from one repo to another. Reads what each repo already has (the library, the start-up line, who each call is for, open pull requests), does only what's missing, asks only what the code can't answer, and ends with one pull request per repo. Works the same on a repo with no tracking, one tracked by hand or with an older version, and one already fully tracked (then it changes nothing). Use when asked to track a repo's, a folder's or an app's AI calls, add per-user AI cost, set up or upgrade inference-tracker, or check that tracking is complete. Not for reading costs or bills.
 ---
 
 # Tracking a repo's AI calls
@@ -15,11 +15,13 @@ images or outputs for their own sake, but a failed call keeps the provider's err
 characters), which may quote what was sent. It never slows or breaks the app, and without its key sends nothing. Each call's cost
 comes from the provider's bill later, never from a price list. Read its README before changing code.
 
-**The goal:** every AI call this repo makes is recorded with who it was for (the user, the task).
+**The goal:** every AI call this repo makes is recorded with who it was for (the user), what for (the feature) and which run it belongs to. A run is one use
+of a feature: one video made, one question answered.
 
 **Done means:**
 - the library is installed and started once per process, naming this repo;
-- every call made for a user is recorded with that user, or with the call that made it;
+- every call made for a user is recorded with that user and its run, or with the call that made it;
+- every run a user starts names its feature;
 - nothing is left that the code could answer and nobody was asked about.
 
 **The same result whoever started.** A repo tracked by hand, by an older version, or by an earlier run
@@ -74,6 +76,8 @@ the app's own cost.
 
 What only a person decides:
 - who a call is for, when the code doesn't say;
+- a feature's name, when the app shows the user no words for it (offer the names you'd choose);
+- keeping what calls send and get back (`content`): off unless the person asks for it. Never turn it on yourself;
 - whether code that looks dead still runs;
 - leaving a call out on purpose (an internal tool, a free call);
 - a call the library can't record yet (see "A call nothing covers" in the adding-tracking reference);
@@ -134,7 +138,7 @@ Read the merge branch as the remote has it, and write one line for each:
 |---|---|
 | The library | Python: `inference-tracker` in a dependency file (`pyproject.toml`, `requirements*.txt`, `setup.py`). Node: `inference-tracker-node` in a `package.json`. Each deployable app's own list too. Note the version it allows. |
 | The start-up line | `init(` from the library in the code: in which process it runs, whether it names the repo (`repo=` in Python, `repo:` in Node), where the key comes from. In Node, whether it runs before the AI SDKs are imported. |
-| Who calls are for | `context(` from the library (or a decorator or helper in the app's tracker file) around the work that makes AI calls. |
+| Who calls are for | `context(` from the library (or a decorator or helper in the app's tracker file) around the work that makes AI calls, or the library's middleware for the app's web framework. Whether each has a user, a run id and a feature. |
 | Older ways | Clients wrapped one by one, an address or key read from `INFERENCE_TRACKER_URL` / `INFERENCE_TRACKER_KEY`, or the app's own module that sends records itself. See "Updating an older setup" in [references/adding-tracking.md](references/adding-tracking.md). |
 | Production | What production runs: the release branch or the deploy tags (the CI and deploy files say which). When it's behind the merge branch on tracking (an older library, calls not tracked there yet), say so: the merge branch can be tracked while production still isn't. |
 | Open pull requests | `gh pr list --state open --search "inference-tracker"`, and branches named like this skill's. Anyone's, not only yours. |
@@ -145,7 +149,7 @@ Then say where the repo stands, in one line, as one of:
 
 - **Not tracked:** no library, no start-up line.
 - **Tracked, needs updating:** tracking is there but behind. Name each thing behind: a library version
-  before 0.11 (Python) or 0.1 (Node), the app's own sending code, a start-up line without `repo=`, calls without a user, AI calls
+  before 0.16 (Python) or 0.3 (Node), the app's own sending code, a start-up line without `repo=`, calls without a user, runs without a feature, AI calls
   added since, a process that never starts the tracker, a call recorded by hand that this library version
   now records on its own (it would be counted twice).
 - **Tracked:** nothing missing that the code shows.
@@ -203,10 +207,11 @@ git worktree add .inference-tracker/worktree -b inference-tracker/track origin/<
 
 Then follow [references/adding-tracking.md](references/adding-tracking.md). The change is small:
 
-- the library in each dependency list that a deployed process installs from: `inference-tracker>=0.15,<1` in
-  Python, `"inference-tracker-node": "^0.1.0"` in Node;
+- the library in each dependency list that a deployed process installs from: `inference-tracker>=0.16,<1` in
+  Python, `"inference-tracker-node": "^0.3.0"` in Node;
 - one start-up line per process, naming the repo (in Node, before the AI SDKs are imported);
-- one `context` per place where work for a user starts (a request handler, a job, a webhook);
+- one `context` per place where work for a user starts (a request handler, a job, a webhook), with the user, the
+  run id and the feature;
 - a hand-added piece only where the library can't attach on its own (the providers list says where);
 - a short note in the repo's instructions file for whoever adds the next AI call.
 
@@ -231,7 +236,7 @@ needs it, and don't repeat it in messages.
   and Google auth libraries use), or block every address but 127.0.0.1, so no test call reaches a provider.
   Blocking `socket.create_connection` isn't enough: async clients (aiohttp, which google-genai uses for its
   async calls) connect through the event loop, so block `socket.socket.connect` itself.
-  Check the record's provider, model, usage, user or parent, and repo. Fake both ends: the provider, and
+  Check the record's provider, model, usage, user or parent, run id, feature, and repo. Fake both ends: the provider, and
   where records go. Set `INFERENCE_TRACKER_DSN` to a server of your own on 127.0.0.1 that
   only catches what it's sent (it wins over the string in the code), so no test record ever reaches the
   product.
@@ -259,7 +264,7 @@ Records each AI call with the user it was for, so we can see what each user and 
 Without the key nothing is sent, and every call works exactly as before.
 
 ## Tracked
-- **<call in plain words>** (<provider> <model>): for <the user / the task's user / the call that made it / no user>.
+- **<call in plain words>** (<provider> <model>): for <the user / the user of its run / the call that made it / no user>, in <feature>.
 
 ## Not tracked
 - **<call>**: <why, in a few words>.
