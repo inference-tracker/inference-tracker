@@ -130,6 +130,31 @@ backend, a workflow's steps. The providers list says how for each provider. A re
 job was already cancelled) is still recorded: the provider still billed it. Skip only one already
 recorded.
 
+## A name for whoever pays
+
+The product shows each customer by the id on its calls, until the app says what to call them. Optional: do it only
+where the app already keeps such a name, and the person agrees.
+
+- A name is what the team already calls the customer inside the app: a company's or a workspace's name, or a
+  teammate's name in an internal tool. For members of the public, send none unless the person asks. Never an email
+  address or a phone number.
+- Send it from the server when the record is made or renamed, with its plan when the app has one:
+
+  ```
+  POST https://<host>/api/customers
+  Authorization: Bearer <key>
+  Content-Type: application/json
+
+  { "id": "acct_7", "name": "Acme", "plan": "pro" }
+  ```
+
+  `<key>` and `<host>` are the two parts of the connection string the start-up line uses. `id` is the id the calls
+  carry: the `customer_id`, or the `user_id` where there's none.
+- Send it after the record is saved, in the background. Never make the user wait for it, and never let it fail
+  their request: log a failure and go on.
+- Those already there: a script that sends them once, up to 1,000 per request (`{ "items": [ {...}, {...} ] }`).
+  Show the command; the person runs it.
+
 ## The feature
 
 A feature is what the user came to do: "Make a video from a photo", "Ask about a recording". Say it where the run

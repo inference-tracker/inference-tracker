@@ -77,6 +77,8 @@ the app's own cost.
 What only a person decides:
 - who a call is for, when the code doesn't say;
 - a feature's name, when the app shows the user no words for it (offer the names you'd choose);
+- sending customers' names, so they don't show as ids: offer it where the app keeps one (a company, a workspace, a
+  teammate in an internal tool), and never for members of the public unless asked;
 - keeping what calls send and get back (`content`): off unless the person asks for it. Never turn it on yourself;
 - whether code that looks dead still runs;
 - leaving a call out on purpose (an internal tool, a free call);
@@ -213,6 +215,7 @@ Then follow [references/adding-tracking.md](references/adding-tracking.md). The 
 - one `context` per place where work for a user starts (a request handler, a job, a webhook), with the user, the
   run id and the feature;
 - a hand-added piece only where the library can't attach on its own (the providers list says where);
+- where the person agreed to it, one place that sends each customer's name ("A name for whoever pays");
 - a short note in the repo's instructions file for whoever adds the next AI call.
 
 The key: get the repo's connection string with `npx -y inference-tracker@latest connection <owner/name>`
